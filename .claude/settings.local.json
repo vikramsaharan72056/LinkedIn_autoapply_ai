@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls D:/Latest_Projects/autoapply-ai/android/src/services/ cat D:/Latest_Projects/autoapply-ai/android/src/services/*.ts)"
+    ]
+  }
+}

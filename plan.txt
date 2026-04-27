@@ -1,0 +1,628 @@
+can you help me create an app which can help me do it using claude api
+
+
+
+Great idea! This is actually a perfect project for your stack. Let me design the full app architecture for you right now — no browser needed for this.
+
+🚀 Job Application Automation App — Architecture Plan
+What it does:
+Takes a job URL (LinkedIn/any job board)
+Scrapes the job description
+Reads your master resume
+Uses Claude API to generate a tailored cover letter + resume highlights
+You review & approve in a clean UI
+Submits the application via LinkedIn Easy Apply (Puppeteer/Playwright automation)
+🛠️ Tech Stack (Your Exact Stack!)
+Frontend:    React + TypeScript + Tailwind CSS
+Backend:     NestJS + TypeScript
+AI Layer:    Claude API (claude-sonnet) via Anthropic SDK
+Scraping:    Playwright (headless browser) or Puppeteer
+Database:    PostgreSQL (store applications, status tracking)
+Queue:       Bull + Redis (async job processing)
+Deploy:      AWS / Docker
+📁 Project Structure
+job-apply-ai/
+├── frontend/                    # React + TypeScript
+│   ├── src/
+│   │   ├── pages/
+│   │   │   ├── Dashboard.tsx    # Track all applications
+│   │   │   ├── NewJob.tsx       # Paste job URL → AI generates
+│   │   │   └── Review.tsx       # Review cover letter + resume
+│   │   ├── components/
+│   │   │   ├── JobCard.tsx
+│   │   │   ├── CoverLetterEditor.tsx
+│   │   │   └── ResumeHighlights.tsx
+│   │   └── api/                 # Axios API calls
+│
+├── backend/                     # NestJS
+│   ├── src/
+│   │   ├── modules/
+│   │   │   ├── jobs/
+│   │   │   │   ├── jobs.module.ts
+│   │   │   │   ├── jobs.controller.ts
+│   │   │   │   ├── jobs.service.ts    # Scrape + parse JD
+│   │   │   │   └── jobs.entity.ts
+│   │   │   ├── ai/
+│   │   │   │   ├── ai.module.ts
+│   │   │   │   ├── ai.service.ts      # Claude API calls
+│   │   │   │   └── prompts/
+│   │   │   │       ├── cover-letter.prompt.ts
+│   │   │   │       └── resume-tailor.prompt.ts
+│   │   │   ├── apply/
+│   │   │   │   ├── apply.module.ts
+│   │   │   │   ├── apply.service.ts   # Playwright automation
+│   │   │   │   └── linkedin.strategy.ts
+│   │   │   └── resume/
+│   │   │       ├── resume.module.ts
+│   │   │       └── resume.service.ts  # Master resume store
+│   │   └── main.ts
+│
+├── docker-compose.yml
+└── .env
+🧠 Core Claude API Prompts
+Cover Letter Prompt (cover-letter.prompt.ts)
+typescript
+export const coverLetterPrompt = (
+  jobDescription: string,
+  resume: string,
+  companyName: string,
+  role: string
+) => `
+You are an expert career coach and technical writer.
+
+Here is the candidate's resume:
+<resume>
+${resume}
+</resume>
+
+Here is the job description for ${role} at ${companyName}:
+<job_description>
+${jobDescription}
+</job_description>
+
+Write a compelling, personalized cover letter that:
+1. Opens with a strong hook referencing the company specifically
+2. Maps the candidate's EXACT experience to the job requirements
+3. Highlights 2-3 specific achievements with metrics
+4. Keeps it under 300 words
+5. Ends with a confident call to action
+6. Sounds human, not AI-generated
+
+Return ONLY the cover letter text, no extra commentary.
+`;
+Resume Tailoring Prompt (resume-tailor.prompt.ts)
+typescript
+export const resumeTailorPrompt = (
+  jobDescription: string,
+  resume: string
+) => `
+You are an ATS optimization expert.
+
+Analyze this job description and resume, then return:
+1. Top 5 keywords from JD missing from resume (add these)
+2. 3 existing bullet points to rewrite to better match JD
+3. The rewritten versions of those bullets
+4. An ATS match score (0-100)
+
+Job Description:
+<job_description>${jobDescription}</job_description>
+
+Current Resume:
+<resume>${resume}</resume>
+
+Return as structured JSON.
+`;
+🤖 LinkedIn Apply Automation (linkedin.strategy.ts)
+typescript
+import { chromium } from 'playwright';
+
+export class LinkedInStrategy {
+  async applyToJob(jobUrl: string, applicationData: ApplicationData) {
+    const browser = await chromium.launch({ headless: false }); // headless: false so YOU can see it
+    const page = await browser.newPage();
+
+    // Use your saved LinkedIn session cookies
+    await page.context().addCookies(this.linkedInCookies);
+
+    await page.goto(jobUrl);
+
+    // Click Easy Apply
+    await page.click('[aria-label="Easy Apply"]');
+
+    // Fill form fields
+    await this.fillApplicationForm(page, applicationData);
+
+    // ⛔ PAUSE HERE — show preview to user before final submit
+    // Emit event to frontend: "Ready to submit, please confirm"
+    await this.waitForUserConfirmation(); // WebSocket event
+
+    // User clicks confirm in UI → then submit
+    await page.click('[aria-label="Submit application"]');
+  }
+}
+```
+
+---
+
+## 🔄 Application Flow
+```
+User pastes Job URL
+       ↓
+Backend scrapes Job Description (Playwright)
+       ↓
+Claude API → generates Cover Letter + Resume Tips
+       ↓
+Frontend shows preview (editable)
+       ↓
+User reviews + edits (30 seconds)
+       ↓
+User clicks "Apply Now"
+       ↓
+Playwright fills LinkedIn Easy Apply form
+       ↓
+Shows filled form to user (non-headless)
+       ↓
+User clicks "Confirm Submit" in app UI
+       ↓
+Playwright submits → Done ✅
+       ↓
+PostgreSQL logs: company, role, date, status
+📊 Dashboard Features
+Track all applications (Applied / Interview / Rejected / Offer)
+Application history with cover letters stored
+Analytics: response rate by job type, company size, etc.
+Bulk apply: paste 10 URLs, queue them all
+🚀 To Build This
+Step 1 — I can scaffold the full NestJS backend + React frontend for you right now using your existing skills
+
+Step 2 — You'll need:
+
+ANTHROPIC_API_KEY from console.anthropic.com
+LinkedIn session cookies (export from browser)
+Your master resume in text format
+Step 3 — We build it together, it takes ~2-3 days of focused work
+
+Want me to start generating the actual code? I can begin with:
+
+Option A: NestJS backend (AI module + jobs module first)
+Option B: React frontend (Dashboard + Review page first)
+Option C: Full scaffold with all files at once
+Which do you want to start with?
+
+NO let us discuss the requirements first, it should also be able to read notifications from my mobile as one instance of that would be installed in mobile, notification would show the job related notification like openings via LinkedIn, Naukri, Instahire or whatever it is, our  application should visit that by using the link in the notification and apply for that particular job by creating a custom resume in accordance with my LInkedIn and Github profile and also the cover letter accordingly.
+
+
+
+Love this idea — this is genuinely a powerful product. Let me ask the right questions first so we build it correctly.
+
+🧠 Requirements Discovery Session
+Let me break this into key areas and ask you focused questions for each:
+
+📱 1. Mobile Notification Reading
+What I understand: The mobile app reads job notifications from LinkedIn, Naukri, Instahire, etc. and triggers the automation.
+
+Questions:
+
+Q1.1 — Should this be an Android app, iOS app, or both? (Notification access on iOS is very restricted — Android is much more feasible for this)
+Q1.2 — Should the app auto-trigger immediately when a notification arrives, or should it show you the notification first and wait for your tap/approval before applying?
+Q1.3 — Should there be a filter system — e.g., only apply if salary > X, only remote roles, only certain companies, only certain tech stacks?
+🌐 2. Job Discovery & Scraping
+What I understand: App reads the job URL from the notification, visits it, and scrapes the full job description.
+
+Questions:
+
+Q2.1 — Beyond LinkedIn, Naukri, Instahire — any other platforms? (Wellfound/AngelList, Ycombinator, Glassdoor, Indeed?)
+Q2.2 — What happens when a notification doesn't have a direct job link — just says "5 new jobs matching your profile"? Should it open the platform and pick the best-matched one, or skip?
+Q2.3 — Should it handle both Easy Apply (LinkedIn one-click) and external application forms (company career pages)?
+🤖 3. AI — Resume & Cover Letter Generation
+What I understand: Claude API reads your LinkedIn + GitHub profile and generates a tailored resume and cover letter per job.
+
+Questions:
+
+Q3.1 — Your master resume — where does it live? Do you want the app to always pull fresh from LinkedIn/GitHub, or do you maintain a master resume document in the app that Claude tailors per job?
+Q3.2 — Should the resume be generated as a PDF every time, or just the text content that gets pasted into the application form?
+Q3.3 — Do you want a human review step (you approve before it submits), or fully autonomous (it applies without asking you)?
+Q3.4 — If fully autonomous, what's your confidence threshold? e.g., "Only auto-apply if job matches ≥ 80% of my skills"
+✅ 4. Application Submission
+What I understand: The app fills and submits job applications automatically.
+
+Questions:
+
+Q4.1 — For fields like expected salary and notice period — should the app use fixed values you set once (e.g., "Notice: 30 days, Salary: Open to discussion"), or should Claude decide based on the job?
+Q4.2 — For screening questions like "Do you have X years of experience in Y?" — should Claude answer these intelligently based on your profile, or flag them for your review?
+Q4.3 — LinkedIn Easy Apply sometimes requires answering custom questions specific to the company (e.g., "Why do you want to work here?"). Should Claude generate answers for these too?
+📊 5. Tracking & Dashboard
+What I understand: You want to track which jobs were applied to, status, responses, etc.
+
+Questions:
+
+Q5.1 — What does success look like for you in the dashboard? Do you want: applied/viewed/interview/rejected/offer tracking?
+Q5.2 — Should it also follow up automatically — e.g., send a follow-up message on LinkedIn after 7 days of no response?
+Q5.3 — Email notifications to you when it applies somewhere or gets a response?
+🔐 6. Security & Privacy
+Questions:
+
+Q6.1 — Are you comfortable with the app storing your LinkedIn credentials (session cookies) to perform actions on your behalf?
+Q6.2 — Should this be a personal-use only app, or are you thinking of eventually productizing it for other job seekers?
+Q6.3 — Where do you want it hosted — local machine, VPS/cloud, or your phone only?
+Once you answer these, I can draw the complete system architecture, define the tech stack, and we start building. Take your time — the more specific your answers, the tighter the design will be. 🎯
+
+It would be an Android + web app, it should auto-trigger without permisson if the job comes under my specialization, only remote roles and salary > 10LPA, and only my tech stack
+
+
+
+Great answers! Let me continue the discovery. You've answered Q1 clearly — now let me go through the remaining areas:
+
+✅ Confirmed So Far
+Platforms: Android + Web App
+Trigger: Fully autonomous (no approval needed if criteria match)
+Filters:
+✅ Remote only
+✅ Salary > 10 LPA
+✅ Tech stack match (NestJS, React, TypeScript, Node.js, LangChain, AWS, Shopify)
+✅ Role specialization match (AI Full Stack / Full Stack Engineer)
+🔍 Remaining Questions
+🌐 2. Job Discovery & Scraping
+Q2.1 — Which platforms should it cover beyond LinkedIn? Naukri and Instahire you mentioned — should it also handle Wellfound (AngelList), Indeed, Glassdoor, Internshala, Cutshort, Ycombinator Jobs? Or strictly LinkedIn + Naukri + Instahire for now?
+
+Q2.2 — When a notification says "5 new jobs for you" without a direct link — should the app:
+
+(a) Open the platform, scan all 5, and apply to whichever match your criteria?
+(b) Skip and wait for a direct single-job notification?
+Q2.3 — For company-specific career pages (non-Easy Apply) — should it handle those too, or only Easy Apply / one-click apply platforms for now?
+
+🤖 3. AI — Resume & Cover Letter
+Q3.1 — Master resume source — which do you prefer?
+
+(a) App pulls your LinkedIn + GitHub fresh every time and Claude builds the resume on the fly
+(b) You maintain a master resume inside the app once, Claude tailors it per job
+(c) Both — LinkedIn/GitHub as the base, stored in app, refreshed periodically (e.g., weekly sync)
+Q3.2 — Resume output format — when the platform requires a resume upload (not just text fields):
+
+Should the app generate a PDF resume dynamically for each job?
+Or only apply to jobs where resume upload is optional / not required?
+Q3.3 — For the GitHub profile — should Claude read just your repo list and pinned projects, or also dive into README files and code to extract deeper technical context?
+
+✅ 4. Application Submission
+Q4.1 — Fixed values for sensitive fields — what should the app use?
+
+Expected Salary: ₹ ___ per year? (or "As per industry standard"?)
+Notice Period: 30 days? Immediate?
+Work Authorization: India only? Open to relocation?
+Q4.2 — Screening questions like "Why do you want to work here?" or "Describe your experience with X" — should Claude auto-answer intelligently based on your profile, or should these trigger a notification to you asking for your input before submitting?
+
+Q4.3 — If a job matches ALL filters but the application form has more than 5 custom questions, should it still auto-apply or notify you first?
+
+📊 5. Tracking & Dashboard
+Q5.1 — Dashboard — what statuses do you want tracked? e.g., Applied → Viewed → Shortlisted → Interview Scheduled → Offer → Rejected
+
+Q5.2 — Auto follow-up: Should the app send a LinkedIn connection request + follow-up message to the hiring manager after 7 days of no response? Or keep it purely application-side?
+
+Q5.3 — How do you want to be notified when the app applies somewhere?
+
+Push notification on your phone?
+Email summary (daily/weekly)?
+Both?
+🔐 6. Security & Privacy
+Q6.1 — Platform credentials — how comfortable are you storing:
+
+LinkedIn session cookies (no password stored, just session token)
+Naukri login credentials
+Instahire login credentials
+Q6.2 — Personal use only, OR are you thinking of eventually productizing this for other job seekers too? (This affects architecture significantly — single-tenant vs multi-tenant)
+
+Q6.3 — Hosting preference:
+
+Your own VPS (DigitalOcean / AWS EC2)?
+Fully cloud-native (AWS Lambda + RDS)?
+Local machine (runs on your PC/laptop)?
+Answer these and we'll have 100% of requirements locked. Then I'll draw the complete system architecture diagram, finalize the tech stack, define all modules, and we start coding. 🚀
+
+2.1 => all that are there in my mobile notification consider as many as possible to cover all the possiblities
+2.2 => a) yes b) NO
+2.3 => it should handle both
+3.1 => Both
+3.2 => should generate one or get it from LInkedIN
+3.3 => Both
+4.1 => as per industry Standard, Immediate, Open to relocation
+4.2 => Claude should auto answer by after my approval only
+4.3 => auto-apply but answer all the questions yourself but with reference to my LinkedIn and Github
+5. 1==> Dashboard should show each and every thing with platform filters at which jobs are applied
+
+5.2 => Yes
+5.3 => I will visit the dashboard and see myself one notification per day is enough
+6.1 => just session tokens for now or I will share the passwords later
+
+6.2 => Personal Use only
+6. 3 => Local Machine
+
+
+
+
+Perfect — requirements are 100% locked. Let me now present the complete system design before we write a single line of code.
+
+🏗️ SYSTEM DESIGN — AutoApply AI
+📋 Requirements Summary (Final)
+Category	Decision
+Platforms	Android + Web App
+Job Sources	LinkedIn, Naukri, Instahire, Wellfound, Indeed, Glassdoor, Cutshort, Internshala, YC Jobs + any future
+Trigger	Fully autonomous if criteria match
+Filters	Remote only + Salary > 10LPA + Tech stack match + Role specialization
+Multi-job notifications	Open platform, scan all, apply to matches
+Apply type	Easy Apply + External career pages
+Resume Source	LinkedIn + GitHub (synced weekly) + master in app
+Resume Output	Generate PDF dynamically per job
+GitHub depth	Repos + READMEs + pinned projects
+Salary field	"As per industry standard"
+Notice period	Immediate
+Relocation	Open
+Screening Q's	Claude auto-answers (all questions) using LinkedIn + GitHub
+Complex Q's (5+)	Auto-apply, Claude answers all
+Review step	Claude answers → your approval → submit
+Dashboard	Everything + platform filters
+Follow-up	LinkedIn connection + message after 7 days
+Notification	1 daily digest push notification
+Auth	Session tokens (passwords later)
+Use case	Personal only
+Hosting	Local Machine
+🧩 High-Level Architecture
+┌─────────────────────────────────────────────────────────────┐
+│                     AUTOAPPLY AI SYSTEM                     │
+│                                                             │
+│  ┌─────────────┐         ┌──────────────────────────────┐  │
+│  │ Android App │────────▶│      NestJS Backend API      │  │
+│  │             │         │      (Local Machine)         │  │
+│  │ - Notif     │         └──────────────┬───────────────┘  │
+│  │   Listener  │                        │                   │
+│  │ - Daily     │         ┌──────────────▼───────────────┐  │
+│  │   Digest    │         │         Core Modules         │  │
+│  └─────────────┘         │                              │  │
+│                          │  ┌──────────┐ ┌───────────┐  │  │
+│  ┌─────────────┐         │  │  Job     │ │  AI       │  │  │
+│  │  Web App    │────────▶│  │ Scraper  │ │ Engine    │  │  │
+│  │  (React)    │         │  │(Playwright│ │(Claude   │  │  │
+│  │             │         │  │          │ │  API)     │  │  │
+│  │ - Dashboard │         │  └──────────┘ └───────────┘  │  │
+│  │ - Filters   │         │                              │  │
+│  │ - Settings  │         │  ┌──────────┐ ┌───────────┐  │  │
+│  │ - History   │         │  │ Profile  │ │  Apply    │  │  │
+│  └─────────────┘         │  │ Syncer   │ │  Engine   │  │  │
+│                          │  │(LI+GH)   │ │(Playwright│  │  │
+│                          │  └──────────┘ └───────────┘  │  │
+│                          │                              │  │
+│                          │  ┌──────────┐ ┌───────────┐  │  │
+│                          │  │ Follow-  │ │  Notif    │  │  │
+│                          │  │  Up      │ │ Scheduler │  │  │
+│                          │  │ Engine   │ │           │  │  │
+│                          │  └──────────┘ └───────────┘  │  │
+│                          └──────────────┬───────────────┘  │
+│                                         │                   │
+│                          ┌──────────────▼───────────────┐  │
+│                          │   PostgreSQL + Redis          │  │
+│                          │   (Local Docker)              │  │
+│                          └──────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────┘
+📱 Android App — Modules
+AutoApply Android (React Native or Kotlin)
+├── NotificationListenerService   ← Reads ALL notifications
+│   ├── Parses notification text
+│   ├── Identifies job platform (LinkedIn / Naukri / etc.)
+│   ├── Extracts job URL or opens app deep link
+│   └── Sends job data → Backend API
+│
+├── DailyDigestNotification       ← 9 AM push: "Applied to 3 jobs today"
+├── ApprovalScreen                ← For Claude's answers to screening Q's
+└── Settings Screen               ← Filters, session tokens, toggle auto-apply
+🌐 Web App — Pages
+AutoApply Web (React + TypeScript + Tailwind)
+├── /dashboard          ← Overview: total applied, responses, success rate
+├── /applications       ← Full table with platform filters
+│   ├── Filter by: Platform | Status | Date | Tech Stack | Salary
+│   └── Each row: Company | Role | Platform | Applied At | Status | Actions
+├── /application/:id    ← Full detail: JD, cover letter used, resume used, Q&A
+├── /profile            ← Your master resume, LinkedIn sync, GitHub sync
+├── /settings           ← Filters config, session tokens, notification prefs
+└── /follow-ups         ← Pending follow-ups, sent messages
+⚙️ Backend Modules (NestJS)
+src/
+├── modules/
+│   │
+│   ├── 📡 notification-ingestion/
+│   │   ├── Receives notification payload from Android
+│   │   ├── Identifies platform via regex/ML classifier
+│   │   └── Queues job for processing (Bull queue)
+│   │
+│   ├── 🔍 job-scraper/
+│   │   ├── Playwright-based scraper
+│   │   ├── Platform strategies:
+│   │   │   ├── linkedin.scraper.ts
+│   │   │   ├── naukri.scraper.ts
+│   │   │   ├── instahire.scraper.ts
+│   │   │   ├── wellfound.scraper.ts
+│   │   │   ├── indeed.scraper.ts
+│   │   │   ├── glassdoor.scraper.ts
+│   │   │   ├── cutshort.scraper.ts
+│   │   │   ├── internshala.scraper.ts
+│   │   │   └── yc-jobs.scraper.ts
+│   │   └── Extracts: title, company, salary, remote flag, JD text, apply URL
+│   │
+│   ├── 🎯 job-filter/
+│   │   ├── Remote check
+│   │   ├── Salary parser (handles "10-15 LPA", "₹800K", "$20K" etc.)
+│   │   ├── Tech stack matcher (NLP-based keyword matching)
+│   │   └── Role specialization matcher
+│   │
+│   ├── 👤 profile-syncer/
+│   │   ├── LinkedIn scraper (your profile → structured data)
+│   │   ├── GitHub scraper (repos + READMEs + pinned projects)
+│   │   ├── Weekly cron job for re-sync
+│   │   └── Stores: skills, experience, projects, education, achievements
+│   │
+│   ├── 🤖 ai-engine/ (Claude API)
+│   │   ├── cover-letter.generator.ts
+│   │   ├── resume.tailor.ts
+│   │   ├── pdf.generator.ts          ← Puppeteer → PDF
+│   │   ├── screening-qa.generator.ts
+│   │   ├── followup-message.generator.ts
+│   │   └── prompts/
+│   │       ├── cover-letter.prompt.ts
+│   │       ├── resume-tailor.prompt.ts
+│   │       ├── screening-qa.prompt.ts
+│   │       └── followup.prompt.ts
+│   │
+│   ├── ✅ apply-engine/
+│   │   ├── Playwright automation per platform
+│   │   ├── Strategies:
+│   │   │   ├── linkedin-easy-apply.strategy.ts
+│   │   │   ├── naukri-apply.strategy.ts
+│   │   │   ├── external-form.strategy.ts  ← Generic for career pages
+│   │   │   └── [platform].strategy.ts
+│   │   ├── Handles: file upload, form fill, dropdowns, custom Q's
+│   │   └── Emits status events via WebSocket → Web + Android
+│   │
+│   ├── 📊 applications/
+│   │   ├── CRUD for application records
+│   │   ├── Status tracking
+│   │   └── REST API for dashboard
+│   │
+│   ├── 📬 follow-up/
+│   │   ├── Cron: checks applications > 7 days with no response
+│   │   ├── Finds hiring manager on LinkedIn
+│   │   ├── Claude generates follow-up message
+│   │   └── Sends via LinkedIn message automation
+│   │
+│   └── 🔔 notifications/
+│       ├── Daily digest builder (cron: 9 AM)
+│       ├── FCM push notification → Android
+│       └── WebSocket events → Web App
+│
+├── queues/
+│   ├── job-processing.queue.ts   ← Bull + Redis
+│   └── apply.queue.ts
+│
+└── database/
+    ├── entities/
+    │   ├── Job.entity.ts
+    │   ├── Application.entity.ts
+    │   ├── Profile.entity.ts
+    │   ├── FollowUp.entity.ts
+    │   └── ScreeningQA.entity.ts
+    └── migrations/
+🗄️ Database Schema
+sql
+-- Jobs scraped from notifications
+jobs (
+  id, url, title, company, platform, salary_raw, salary_parsed,
+  is_remote, jd_text, tech_stack[], apply_url, scraped_at, filter_result
+)
+
+-- Every application made
+applications (
+  id, job_id, status, applied_at, cover_letter, resume_path,
+  screening_qa jsonb, platform, response_at, notes
+)
+
+-- Your profile snapshot
+profile (
+  id, source [linkedin|github], raw_data jsonb,
+  skills[], experience jsonb[], projects jsonb[], synced_at
+)
+
+-- Follow-ups
+follow_ups (
+  id, application_id, scheduled_at, sent_at, message, status
+)
+```
+
+---
+
+## 🔄 Complete Job Flow (End-to-End)
+```
+📱 Phone gets LinkedIn notification: "Senior Full Stack Engineer at Acme"
+           ↓
+NotificationListenerService captures it
+           ↓
+Sends to Backend: { platform: "linkedin", text: "...", url: "..." }
+           ↓
+job-scraper opens URL with Playwright, extracts full JD
+           ↓
+job-filter checks:
+   ✅ Remote? Yes
+   ✅ Salary > 10LPA? Yes (₹15LPA mentioned)
+   ✅ Tech stack match? NestJS ✅ React ✅ AWS ✅
+   ✅ Role match? Full Stack ✅
+           ↓
+profile-syncer fetches latest LinkedIn + GitHub data
+           ↓
+ai-engine (Claude) generates:
+   → Tailored cover letter
+   → Tailored resume highlights
+   → PDF resume
+   → Answers to all screening questions
+           ↓
+📱 Push notification: "Ready to apply to Acme Corp — Review Claude's answers"
+           ↓
+You open app, review screening Q&A (30 seconds), tap APPROVE
+           ↓
+apply-engine (Playwright) fills and submits the application
+           ↓
+Application saved to PostgreSQL with full details
+           ↓
+📊 Dashboard updates in real time (WebSocket)
+           ↓
+Day 8 (no response): follow-up engine sends LinkedIn message
+           ↓
+📱 9 AM next day: "Applied to 2 jobs yesterday: Acme Corp, TechStart Inc"
+🛠️ Final Tech Stack
+Layer	Technology
+Android App	React Native (Kotlin module for NotificationListenerService)
+Web App	React + TypeScript + Tailwind + ShadCN UI
+Backend	NestJS + TypeScript
+AI	Claude API (claude-sonnet-4-5)
+Browser Automation	Playwright
+PDF Generation	Puppeteer or @react-pdf/renderer
+Queue	Bull + Redis
+Database	PostgreSQL
+ORM	TypeORM
+WebSocket	Socket.io
+Push Notifications	Firebase Cloud Messaging (FCM)
+Local Hosting	Docker Compose (all services in containers)
+Session Management	Encrypted local storage for tokens
+📦 Docker Compose (Local)
+yaml
+services:
+  backend:      # NestJS API
+  web:          # React Web App
+  postgres:     # PostgreSQL
+  redis:        # Bull queues
+  playwright:   # Headless browser pool
+🗓️ Build Phases
+Phase	What we build	Est. Time
+Phase 1	Backend scaffold + DB + Docker setup	Day 1
+Phase 2	Profile syncer (LinkedIn + GitHub)	Day 2
+Phase 3	Job scraper (LinkedIn + Naukri first)	Day 3-4
+Phase 4	Job filter engine	Day 4
+Phase 5	AI Engine (Claude — cover letter + resume + Q&A)	Day 5-6
+Phase 6	Apply engine (LinkedIn Easy Apply first)	Day 7-8
+Phase 7	React Web Dashboard	Day 9-10
+Phase 8	Android App + Notification Listener	Day 11-13
+Phase 9	Follow-up engine + Daily digest	Day 14
+Phase 10	End-to-end testing + polish	Day 15
+✅ Are you happy with this design?
+Before we start coding, confirm:
+
+Does the flow make sense to you?
+Any module you want added/changed/removed?
+Which Phase do you want to start with? (I recommend Phase 1 → Backend scaffold first)
+Do you want a GitHub repo structure created first, or straight into code?
+Once you say go — we build. 🚀
+
+
+
+
+
+
+
+
+Ask before acting
+Claude is AI and can make mistakes. Please double-check responses.

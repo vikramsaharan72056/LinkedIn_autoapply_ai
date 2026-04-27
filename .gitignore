@@ -1,0 +1,29 @@
+# Environment variables
+.env
+.env.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.venv/
+
+# Node.js
+node_modules/
+dist/
+.npm
+.eslintcache
+
+# Playwright
+playwright_session/
+screenshots/
+test-results/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+applications_log.csv

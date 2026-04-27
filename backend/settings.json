@@ -1,0 +1,21 @@
+{
+  "filters": {
+    "minSalaryLpa": 10,
+    "requireRemote": true,
+    "targetTechStack": ["NestJS", "React", "TypeScript", "Node.js", "LangChain", "AWS", "Shopify", "PostgreSQL", "Redis"],
+    "targetRoles": ["Full Stack Engineer", "AI Full Stack Engineer", "Backend Engineer", "Software Engineer"]
+  },
+  "sessions": {
+    "linkedinCookie": "",
+    "githubToken": "",
+    "githubUsername": ""
+  },
+  "notifications": {
+    "dailyDigestHour": 9,
+    "enablePushNotifications": false
+  },
+  "autoApply": {
+    "enabled": false,
+    "requireApprovalForScreeningQA": true
+  }
+}
