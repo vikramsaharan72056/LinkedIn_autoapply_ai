@@ -14,7 +14,9 @@ export class WellfoundScraper extends BaseScraper {
       .then((t) => t?.trim() ?? '');
 
     const company = await page
-      .locator('[class*="company-name"], [class*="CompanyName"], [data-test="company-name"]')
+      .locator(
+        '[class*="company-name"], [class*="CompanyName"], [data-test="company-name"]',
+      )
       .first()
       .textContent()
       .catch(() => '')
@@ -28,14 +30,18 @@ export class WellfoundScraper extends BaseScraper {
       .then((t) => t?.trim() ?? '');
 
     const salaryRaw = await page
-      .locator('[class*="salary"], [class*="compensation"], [data-test="salary"]')
+      .locator(
+        '[class*="salary"], [class*="compensation"], [data-test="salary"]',
+      )
       .first()
       .textContent()
       .catch(() => '')
       .then((t) => t?.trim() ?? '');
 
     const jdText = await page
-      .locator('[class*="job-description"], [class*="description"] .prose, [data-test="job-description"]')
+      .locator(
+        '[class*="job-description"], [class*="description"] .prose, [data-test="job-description"]',
+      )
       .first()
       .textContent()
       .catch(() => '')

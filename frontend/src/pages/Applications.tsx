@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Search, Filter, ExternalLink, RefreshCw } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { usePlatform } from '../lib/platform';
+import { Filter, ExternalLink, RefreshCw } from 'lucide-react';
 import { apiClient } from '../lib/api';
-import { Link } from 'react-router-dom';
-import toast from 'react-hot-toast';
+import { Link, useSearchParams } from 'react-router-dom';
+import { EmployerRepliesCard } from '../components/EmployerRepliesCard';
 
 const STATUS_OPTIONS = [
   { value: '', label: 'All Statuses' },
@@ -14,19 +15,10 @@ const STATUS_OPTIONS = [
   { value: 'interview_scheduled', label: 'Interview' },
   { value: 'offer', label: 'Offer' },
   { value: 'rejected', label: 'Rejected' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'skipped', label: 'Skipped' },
 ];
 
-const PLATFORM_OPTIONS = [
-  { value: '', label: 'All Platforms' },
-  { value: 'linkedin', label: '🔗 LinkedIn' },
-  { value: 'naukri', label: '📋 Naukri' },
-  { value: 'wellfound', label: '🚀 Wellfound' },
-  { value: 'indeed', label: '🔍 Indeed' },
-  { value: 'glassdoor', label: '🚪 Glassdoor' },
-  { value: 'cutshort', label: '✂️ Cutshort' },
-  { value: 'yc_jobs', label: '🦄 YC Jobs' },
-  { value: 'other', label: '💼 Other' },
-];
 
 function StatusBadge({ status }: { status: string }) {
   const map: Record<string, string> = {
@@ -51,10 +43,11 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export const ApplicationsPage: React.FC = () => {
-  const [statusFilter, setStatusFilter] = useState('');
-  const [platformFilter, setPlatformFilter] = useState('');
+  const [searchParams] = useSearchParams();
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
+  const { platform: platformFilter, prefix, label: platformLabel } = usePlatform();
   const [page, setPage] = useState(1);
-  const queryClient = useQueryClient();
+  void platformLabel;
 
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['applications', statusFilter, platformFilter, page],
@@ -65,15 +58,6 @@ export const ApplicationsPage: React.FC = () => {
         page,
         limit: 20,
       }),
-  });
-
-  const updateStatus = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) =>
-      apiClient.updateApplicationStatus(id, status),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['applications'] });
-      toast.success('Status updated');
-    },
   });
 
   return (
@@ -90,11 +74,13 @@ export const ApplicationsPage: React.FC = () => {
           <button className="btn btn-secondary btn-sm" onClick={() => refetch()}>
             <RefreshCw size={14} /> Refresh
           </button>
-          <Link to="/apply" className="btn btn-primary">
+          <Link to={`${prefix}/apply`} className="btn btn-primary">
             + Apply Now
           </Link>
         </div>
       </div>
+
+      <EmployerRepliesCard platform={platformFilter} prefix={prefix} />
 
       {/* Filters */}
       <div className="filter-bar">
@@ -110,21 +96,11 @@ export const ApplicationsPage: React.FC = () => {
           ))}
         </select>
 
-        <select
-          className="form-select"
-          style={{ width: 'auto' }}
-          value={platformFilter}
-          onChange={(e) => { setPlatformFilter(e.target.value); setPage(1); }}
-        >
-          {PLATFORM_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>{o.label}</option>
-          ))}
-        </select>
 
-        {(statusFilter || platformFilter) && (
+        {statusFilter && (
           <button
             className="btn btn-ghost btn-sm"
-            onClick={() => { setStatusFilter(''); setPlatformFilter(''); }}
+            onClick={() => setStatusFilter('')}
           >
             Clear filters
           </button>
@@ -185,7 +161,7 @@ export const ApplicationsPage: React.FC = () => {
                   </td>
                   <td><StatusBadge status={app.status} /></td>
                   <td style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
-                    {new Date(app.appliedAt).toLocaleDateString('en-IN', {
+                    {new Date(app.appliedAt || app.createdAt || app.updatedAt).toLocaleDateString('en-IN', {
                       day: 'numeric',
                       month: 'short',
                       year: '2-digit',
@@ -194,7 +170,7 @@ export const ApplicationsPage: React.FC = () => {
                   <td>
                     <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                       <Link
-                        to={`/applications/${app.id}`}
+                        to={`${prefix}/applications/${app.id}`}
                         className="btn btn-secondary btn-sm"
                         onClick={(e) => e.stopPropagation()}
                       >

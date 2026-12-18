@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { io } from 'socket.io-client';
 import {
   BriefcaseBusiness,
   TrendingUp,
   CheckCircle2,
-  Clock,
   Zap,
   ArrowRight,
   Star,
@@ -22,7 +21,7 @@ import {
   Pie,
   Cell,
 } from 'recharts';
-import { apiClient, type Application, type DashboardStats } from '../lib/api';
+import { apiClient, SOCKET_URL, socketOptions } from '../lib/api';
 import { Link } from 'react-router-dom';
 
 const STATUS_COLORS: Record<string, string> = {
@@ -34,6 +33,10 @@ const STATUS_COLORS: Record<string, string> = {
   offer: '#22c55e',
   rejected: '#ef4444',
   pending_review: '#6366f1',
+  assessed: '#6366f1',
+  awaiting_confirmation: '#f59e0b',
+  failed: '#ef4444',
+  skipped: '#475569',
 };
 
 const PLATFORM_ICONS: Record<string, string> = {
@@ -58,6 +61,11 @@ function StatusBadge({ status }: { status: string }) {
     offer: 'Offer 🎉',
     rejected: 'Rejected',
     pending_review: 'Pending',
+    assessed: 'Assessed',
+    applying: 'Applying',
+    awaiting_confirmation: 'Confirm',
+    failed: 'Failed',
+    skipped: 'Skipped',
   };
   return (
     <span className={`badge badge-${status.replace('_scheduled', '').replace('_review', '').replace('_done', '')}`}>
@@ -71,11 +79,7 @@ export const Dashboard: React.FC = () => {
 
   // Socket.io real-time updates
   useEffect(() => {
-    const socket = io('http://localhost:3000', {
-      transports: ['websocket', 'polling'],
-      reconnectionAttempts: 5,
-      reconnectionDelay: 2000,
-    });
+    const socket = io(SOCKET_URL, socketOptions({ reconnectionAttempts: 5, reconnectionDelay: 2000 }));
 
     const invalidateDashboard = () => {
       queryClient.invalidateQueries({ queryKey: ['stats'] });
@@ -84,6 +88,9 @@ export const Dashboard: React.FC = () => {
 
     socket.on('application:update', invalidateDashboard);
     socket.on('job:processed', invalidateDashboard);
+
+
+
 
     return () => {
       socket.off('application:update', invalidateDashboard);
@@ -164,10 +171,12 @@ export const Dashboard: React.FC = () => {
           <h2 className="page-title">Dashboard</h2>
           <p className="page-subtitle">Your job application command center</p>
         </div>
-        <Link to="/apply" className="btn btn-primary btn-lg">
-          <Zap size={16} />
-          Apply to New Job
-        </Link>
+        <div style={{ display: 'flex', gap: '12px' }}>
+          <Link to="/apply" className="btn btn-primary btn-lg">
+            <Zap size={16} />
+            LinkedIn Easy Apply
+          </Link>
+        </div>
       </div>
 
       {/* Stats */}
@@ -191,10 +200,10 @@ export const Dashboard: React.FC = () => {
       </div>
 
       {/* Charts Row */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
         {/* Status Distribution */}
         <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
             <BarChart2 size={18} color="var(--brand-light)" />
             <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>
               Status Distribution
@@ -235,7 +244,7 @@ export const Dashboard: React.FC = () => {
 
         {/* Platform Breakdown */}
         <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
             <TrendingUp size={18} color="var(--brand-light)" />
             <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>
               By Platform
@@ -317,7 +326,7 @@ export const Dashboard: React.FC = () => {
                     <StatusBadge status={app.status} />
                   </td>
                   <td style={{ color: 'var(--text-muted)', fontSize: '12px' }}>
-                    {new Date(app.appliedAt).toLocaleDateString('en-IN', {
+                    {new Date(app.appliedAt || app.createdAt || app.updatedAt).toLocaleDateString('en-IN', {
                       day: 'numeric',
                       month: 'short',
                     })}
@@ -330,7 +339,7 @@ export const Dashboard: React.FC = () => {
                   <div className="empty-state">
                     <div className="empty-state-icon">⚡</div>
                     <h3>No applications yet</h3>
-                    <p>Start by clicking "Apply Now" to process your first job URL</p>
+                    <p>Open "Apply Now", scan your LinkedIn Jobs tab and let Claude assess the matches</p>
                   </div>
                 </td>
               </tr>

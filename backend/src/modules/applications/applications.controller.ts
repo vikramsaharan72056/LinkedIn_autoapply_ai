@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Param, Body, Query } from '@nestjs/common';
+import { Controller, Get, Patch, Post, Param, Body, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { ApplicationsService } from './applications.service';
 import { ApplicationStatus } from '../../database/entities/application.entity';
@@ -26,7 +26,10 @@ export class ApplicationsController {
   }
 
   @Get('analytics')
-  @ApiOperation({ summary: 'Get detailed analytics: weekly activity, top companies, success rate, platform breakdown' })
+  @ApiOperation({
+    summary:
+      'Get detailed analytics: weekly activity, top companies, success rate, platform breakdown',
+  })
   getAnalytics() {
     return this.applicationsService.getAnalytics();
   }
@@ -41,6 +44,12 @@ export class ApplicationsController {
   @ApiOperation({ summary: 'Get application by ID' })
   findOne(@Param('id') id: string) {
     return this.applicationsService.findOne(id);
+  }
+
+  @Post(':id/verify-resume')
+  @ApiOperation({ summary: "Owner's check of the tailored resume: required before any submission (verified: false withdraws it)" })
+  verifyResume(@Param('id') id: string, @Body('verified') verified?: boolean) {
+    return this.applicationsService.verifyResume(id, verified !== false);
   }
 
   @Patch(':id/status')

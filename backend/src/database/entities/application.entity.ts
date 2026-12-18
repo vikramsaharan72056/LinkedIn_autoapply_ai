@@ -5,13 +5,20 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   ManyToOne,
-  OneToMany,
   JoinColumn,
 } from 'typeorm';
 import { Job } from './job.entity';
 
 export enum ApplicationStatus {
+  /** Assessment done, materials ready, not yet applied. */
+  ASSESSED = 'assessed',
+  /** Wizard is being filled right now. */
+  APPLYING = 'applying',
+  /** Wizard reached the Review step and is waiting for the user to confirm. */
+  AWAITING_CONFIRMATION = 'awaiting_confirmation',
   APPLIED = 'applied',
+  FAILED = 'failed',
+  SKIPPED = 'skipped',
   VIEWED = 'viewed',
   SHORTLISTED = 'shortlisted',
   INTERVIEW_SCHEDULED = 'interview_scheduled',
@@ -19,7 +26,26 @@ export enum ApplicationStatus {
   OFFER = 'offer',
   REJECTED = 'rejected',
   WITHDRAWN = 'withdrawn',
+  /** Legacy status kept for existing rows created by the URL pipeline. */
   PENDING_REVIEW = 'pending_review',
+}
+
+export type AnswerSource =
+  | 'assessment'
+  | 'answer-bank'
+  | 'profile'
+  | 'claude'
+  | 'local-model'
+  | 'default'
+  | 'user'
+  | 'unanswered';
+
+export interface ScreeningAnswer {
+  question: string;
+  answer: string;
+  confidence?: number;
+  source?: AnswerSource;
+  options?: string[];
 }
 
 @Entity('applications')
@@ -37,18 +63,39 @@ export class Application {
   @Column({
     type: 'enum',
     enum: ApplicationStatus,
-    default: ApplicationStatus.PENDING_REVIEW,
+    default: ApplicationStatus.ASSESSED,
   })
   status: ApplicationStatus;
 
   @Column({ type: 'text', nullable: true })
   coverLetter: string;
 
+  /** Absolute path of the generated tailored resume PDF. */
   @Column({ nullable: true })
   resumePath: string;
 
+  /** When the owner verified the tailored resume on the board or the phone; required before any submission. Reset whenever a new PDF is generated. */
+  @Column({ type: 'timestamp', nullable: true })
+  resumeVerifiedAt: Date | null;
+
+  /** Automatic check of the tailored PDF (page count, text layer, contact details, JD keyword coverage); ok=false blocks submission. */
   @Column({ type: 'jsonb', nullable: true })
-  screeningQA: { question: string; answer: string }[];
+  resumeCheck: Record<string, any> | null;
+
+  /** Structured tailored resume returned by the assessment. */
+  @Column({ type: 'jsonb', nullable: true })
+  resumeJson: Record<string, any>;
+
+  @Column({ type: 'jsonb', nullable: true })
+  screeningQA: ScreeningAnswer[];
+
+  /** Screenshot taken at the Review step, before Submit. */
+  @Column({ nullable: true })
+  screenshotPath: string;
+
+  /** True only when LinkedIn's "application was sent" confirmation was seen. */
+  @Column({ default: false })
+  submissionConfirmed: boolean;
 
   @Column({ nullable: true })
   responseAt: Date;
@@ -62,8 +109,12 @@ export class Application {
   @Column({ nullable: true })
   followUpSentAt: Date;
 
-  @CreateDateColumn()
+  /** Set when the application is actually submitted. */
+  @Column({ nullable: true })
   appliedAt: Date;
+
+  @CreateDateColumn()
+  createdAt: Date;
 
   @UpdateDateColumn()
   updatedAt: Date;

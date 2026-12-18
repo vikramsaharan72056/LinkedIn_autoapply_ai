@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -6,9 +6,8 @@ import {
   ExternalLink,
   CheckCircle2,
   Edit3,
-  Send,
 } from 'lucide-react';
-import { apiClient } from '../lib/api';
+import { apiClient, type Application } from '../lib/api';
 import toast from 'react-hot-toast';
 
 const STATUS_OPTIONS = [
@@ -23,14 +22,15 @@ export const ApplicationDetail: React.FC = () => {
   const [editingCoverLetter, setEditingCoverLetter] = useState(false);
   const [coverLetterText, setCoverLetterText] = useState('');
 
-  const { data: app, isLoading } = useQuery({
+  const { data: app, isLoading } = useQuery<Application>({
     queryKey: ['application', id],
     queryFn: () => apiClient.getApplication(id!),
     enabled: !!id,
-    onSuccess: (data) => {
-      setCoverLetterText(data.coverLetter || '');
-    },
-  } as any);
+  });
+
+  useEffect(() => {
+    if (app) setCoverLetterText(app.coverLetter || '');
+  }, [app]);
 
   const approveMutation = useMutation({
     mutationFn: () => apiClient.approveApplication(id!),
@@ -66,7 +66,7 @@ export const ApplicationDetail: React.FC = () => {
       {/* Back */}
       <button
         className="btn btn-ghost btn-sm"
-        style={{ marginBottom: '20px' }}
+        style={{ marginBottom: '12px' }}
         onClick={() => navigate('/applications')}
       >
         <ArrowLeft size={14} /> Back to Applications
@@ -98,9 +98,9 @@ export const ApplicationDetail: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: '20px', alignItems: 'start' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: '12px', alignItems: 'start' }}>
         {/* Left column */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {/* Cover Letter */}
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
@@ -176,7 +176,7 @@ export const ApplicationDetail: React.FC = () => {
         </div>
 
         {/* Right sidebar */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           {/* Job Info */}
           <div className="card">
             <h3 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '14px', color: 'var(--text-secondary)' }}>
@@ -188,7 +188,7 @@ export const ApplicationDetail: React.FC = () => {
                 { label: 'Remote', value: job?.isRemote ? '✅ Yes' : '❌ No' },
                 { label: 'Salary', value: job?.salaryRaw || '—' },
                 { label: 'Location', value: job?.location || '—' },
-                { label: 'Applied', value: new Date(app.appliedAt).toLocaleDateString('en-IN') },
+                { label: 'Applied', value: new Date(app.appliedAt || app.createdAt || app.updatedAt).toLocaleDateString('en-IN') },
               ].map((item) => (
                 <div key={item.label} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                   <span style={{ color: 'var(--text-muted)' }}>{item.label}</span>

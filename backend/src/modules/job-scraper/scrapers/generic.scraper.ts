@@ -8,41 +8,70 @@ export class GenericScraper extends BaseScraper {
 
     // Try common patterns across many job boards
     const titleSelectors = [
-      'h1[class*="title"]', 'h1[class*="job"]', 'h1[class*="position"]',
-      '.job-title', '.position-title', 'h1',
+      'h1[class*="title"]',
+      'h1[class*="job"]',
+      'h1[class*="position"]',
+      '.job-title',
+      '.position-title',
+      'h1',
     ];
 
     const companySelectors = [
-      '[class*="company"] a', '[class*="employer"]',
-      '.company-name', '[class*="org-name"]',
+      '[class*="company"] a',
+      '[class*="employer"]',
+      '.company-name',
+      '[class*="org-name"]',
     ];
 
     const jdSelectors = [
-      '[class*="job-description"]', '[class*="description"]',
-      '[class*="jd"]', '[id*="job-detail"]', '.content', 'main article',
+      '[class*="job-description"]',
+      '[class*="description"]',
+      '[class*="jd"]',
+      '[id*="job-detail"]',
+      '.content',
+      'main article',
     ];
 
     let title = '';
     for (const sel of titleSelectors) {
-      title = await page.locator(sel).first().textContent().catch(() => '').then(t => t?.trim() ?? '');
+      title = await page
+        .locator(sel)
+        .first()
+        .textContent()
+        .catch(() => '')
+        .then((t) => t?.trim() ?? '');
       if (title) break;
     }
 
     let company = '';
     for (const sel of companySelectors) {
-      company = await page.locator(sel).first().textContent().catch(() => '').then(t => t?.trim() ?? '');
+      company = await page
+        .locator(sel)
+        .first()
+        .textContent()
+        .catch(() => '')
+        .then((t) => t?.trim() ?? '');
       if (company) break;
     }
 
     let jdText = '';
     for (const sel of jdSelectors) {
-      jdText = await page.locator(sel).first().textContent().catch(() => '').then(t => t?.trim() ?? '');
+      jdText = await page
+        .locator(sel)
+        .first()
+        .textContent()
+        .catch(() => '')
+        .then((t) => t?.trim() ?? '');
       if (jdText.length > 100) break;
     }
 
     // Fallback: get all body text
     if (!jdText) {
-      jdText = await page.locator('body').textContent().catch(() => '').then(t => t?.trim() ?? '');
+      jdText = await page
+        .locator('body')
+        .textContent()
+        .catch(() => '')
+        .then((t) => t?.trim() ?? '');
     }
 
     return {

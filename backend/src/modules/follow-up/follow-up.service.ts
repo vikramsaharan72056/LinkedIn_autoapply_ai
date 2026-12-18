@@ -2,9 +2,14 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, LessThan } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Application, ApplicationStatus } from '../../database/entities/application.entity';
-import { FollowUp, FollowUpStatus } from '../../database/entities/follow-up.entity';
-import { AiService } from '../ai/ai.service';
+import {
+  Application,
+  ApplicationStatus,
+} from '../../database/entities/application.entity';
+import {
+  FollowUp,
+  FollowUpStatus,
+} from '../../database/entities/follow-up.entity';
 
 export interface FollowUpFilters {
   status?: FollowUpStatus;
@@ -21,7 +26,6 @@ export class FollowUpService {
     private readonly applicationRepo: Repository<Application>,
     @InjectRepository(FollowUp)
     private readonly followUpRepo: Repository<FollowUp>,
-    private readonly aiService: AiService,
   ) {}
 
   async findAll(filters: FollowUpFilters = {}) {
@@ -106,40 +110,34 @@ export class FollowUpService {
       relations: ['job'],
     });
 
+    // No model is involved here (owner rule: Claude Desktop only, never the Anthropic API): the draft
+    // is a plain template, saved as PENDING for review on the board's Follow-ups page. Nothing is sent
+    // and nothing is marked sent by this job; the owner's status change does that.
+    let drafted = 0;
     for (const app of pendingApplications) {
       try {
-        // Here we could optionally lookup the hiring manager
-        // For now, we'll generate the generic follow-up message
-        const message = await this.aiService.generateFollowUpMessage(
-          'Candidate', // Could pull from Profile
-          app.job.company,
-          app.job.title,
-          app.appliedAt.toLocaleDateString(),
-          app.coverLetter?.substring(0, 100) || '',
+        const existing = await this.followUpRepo.count({ where: { applicationId: app.id } });
+        if (existing > 0) continue;
+        const applied = app.appliedAt ? app.appliedAt.toLocaleDateString('en-IN', { day: 'numeric', month: 'long' }) : 'recently';
+        const message =
+          `Hi,\n\nI applied for the ${app.job.title} role at ${app.job.company} on ${applied} and wanted to follow up. ` +
+          `I'm very interested in the position and would welcome the chance to discuss how my experience fits the team. ` +
+          `Happy to share anything else that would help.\n\nThank you for your time.\nVikram Singh`;
+        await this.followUpRepo.save(
+          this.followUpRepo.create({
+            applicationId: app.id,
+            scheduledAt: new Date(),
+            message,
+            status: FollowUpStatus.PENDING,
+          }),
         );
-
-        const followUp = this.followUpRepo.create({
-          applicationId: app.id,
-          scheduledAt: new Date(),
-          message,
-          status: FollowUpStatus.PENDING,
-        });
-
-        await this.followUpRepo.save(followUp);
-
-        // In reality, this would use a Playwright strategy to message on LinkedIn
-        followUp.status = FollowUpStatus.SENT;
-        followUp.sentAt = new Date();
-        await this.followUpRepo.save(followUp);
-
-        app.followUpSent = true;
-        app.followUpSentAt = new Date();
-        await this.applicationRepo.save(app);
-
-        this.logger.log(`Follow-up generated and marked sent for ${app.job.company}`);
+        drafted++;
       } catch (err: any) {
-        this.logger.error(`Failed to process follow-up for application ${app.id}: ${err.message}`);
+        this.logger.error(
+          `Failed to process follow-up for application ${app.id}: ${err.message}`,
+        );
       }
     }
+    if (drafted) this.logger.log(`${drafted} follow-up draft(s) ready for review on the board (Follow-ups page)`);
   }
 }

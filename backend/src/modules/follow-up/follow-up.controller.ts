@@ -1,4 +1,12 @@
-import { Controller, Get, Patch, Post, Param, Body, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Patch,
+  Post,
+  Param,
+  Body,
+  Query,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { FollowUpService } from './follow-up.service';
 import { FollowUpStatus } from '../../database/entities/follow-up.entity';
@@ -9,11 +17,15 @@ export class FollowUpController {
   constructor(private readonly followUpService: FollowUpService) {}
 
   @Get()
-  @ApiOperation({ summary: 'Get all follow-ups with pagination and optional status filter' })
+  @ApiOperation({
+    summary: 'Get all follow-ups with pagination and optional status filter',
+  })
   @ApiQuery({ name: 'status', required: false, enum: FollowUpStatus })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'limit', required: false, type: Number })
-  findAll(@Query() query: { status?: FollowUpStatus; page?: number; limit?: number }) {
+  findAll(
+    @Query() query: { status?: FollowUpStatus; page?: number; limit?: number },
+  ) {
     return this.followUpService.findAll(query);
   }
 

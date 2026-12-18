@@ -30,5 +30,10 @@ RESUME_MAPPING = {
 CHROME_PATH = None  # Use default Playwright chromium
 USER_DATA_DIR = "playwright_session"
 
+# Discovery Settings
+SEARCH_KEYWORDS = ["Full Stack Engineer", "Node.js Developer", "React Developer", "AI Engineer"]
+SEARCH_LOCATION = "India"
+REMOTE_ONLY = True
+
 # Logging
 LOG_FILE = "applications_log.csv"

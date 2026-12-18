@@ -1,8 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Application, ApplicationStatus } from '../../database/entities/application.entity';
+import {
+  Application,
+  ApplicationStatus,
+} from '../../database/entities/application.entity';
 import { JobPlatform } from '../../database/entities/job.entity';
+import { EasyApplyService } from '../easy-apply/easy-apply.service';
+import { SettingsService } from '../settings/settings.service';
 
 export interface ApplicationFilters {
   platform?: JobPlatform;
@@ -18,15 +23,24 @@ export class ApplicationsService {
   constructor(
     @InjectRepository(Application)
     private readonly applicationRepo: Repository<Application>,
+    private readonly easyApply: EasyApplyService,
+    private readonly settingsService: SettingsService,
   ) {}
 
   async findAll(filters: ApplicationFilters = {}) {
-    const { platform, status, dateFrom, dateTo, page = 1, limit = 20 } = filters;
+    const {
+      platform,
+      status,
+      dateFrom,
+      dateTo,
+      page = 1,
+      limit = 20,
+    } = filters;
 
     const qb = this.applicationRepo
       .createQueryBuilder('app')
       .leftJoinAndSelect('app.job', 'job')
-      .orderBy('app.appliedAt', 'DESC');
+      .orderBy('app.createdAt', 'DESC');
 
     if (platform) {
       qb.andWhere('job.platform = :platform', { platform });
@@ -35,7 +49,9 @@ export class ApplicationsService {
       qb.andWhere('app.status = :status', { status });
     }
     if (dateFrom) {
-      qb.andWhere('app.appliedAt >= :dateFrom', { dateFrom: new Date(dateFrom) });
+      qb.andWhere('app.appliedAt >= :dateFrom', {
+        dateFrom: new Date(dateFrom),
+      });
     }
     if (dateTo) {
       qb.andWhere('app.appliedAt <= :dateTo', { dateTo: new Date(dateTo) });
@@ -59,11 +75,43 @@ export class ApplicationsService {
     return app;
   }
 
+  /**
+   * The owner looked at the tailored resume (PDF) and approved it for submission; `false` withdraws the approval.
+   * Verifying is the go-ahead: the application starts right away (or as soon as the engine is free), so no
+   * second click on Apply is needed. The response says what happened.
+   */
+  async verifyResume(id: string, verified: boolean) {
+    const app = await this.findOne(id);
+    app.resumeVerifiedAt = verified ? new Date() : null;
+    const saved = await this.applicationRepo.save(app);
+    let autoApply: { started: boolean; queued: boolean; position?: number; reason?: string } = { started: false, queued: false };
+    if (verified) {
+      const job = app.job;
+      const eligible = [ApplicationStatus.ASSESSED, ApplicationStatus.FAILED].includes(app.status);
+      if (!job) autoApply.reason = 'no job attached';
+      else if (job.alreadyApplied || app.status === ApplicationStatus.APPLIED) autoApply.reason = 'already applied';
+      else if (job.isClosed) autoApply.reason = 'the posting is closed';
+      else if (!job.isEasyApply) autoApply.reason = 'not an Easy Apply job; apply on the company site';
+      else if (!eligible) autoApply.reason = `the application is ${app.status}`;
+      else if (!app.resumePath) autoApply.reason = 'no tailored resume PDF yet';
+      else {
+        const a = this.settingsService.getRaw().autopilot;
+        autoApply = { ...this.easyApply.applySoon(app.id, { autoSubmit: true, allowLowConfidence: !!a?.allowLowConfidenceAnswers }) };
+      }
+    }
+    return { ...saved, autoApply };
+  }
+
   async updateStatus(id: string, status: ApplicationStatus, notes?: string) {
     const app = await this.findOne(id);
     app.status = status;
     if (notes) app.notes = notes;
-    if (status !== ApplicationStatus.PENDING_REVIEW && status !== ApplicationStatus.APPLIED) {
+    // A manual "applied" (the owner submitted in the app) counts like an engine submission: stamp the time once.
+    if (status === ApplicationStatus.APPLIED && !app.appliedAt) app.appliedAt = new Date();
+    if (
+      status !== ApplicationStatus.PENDING_REVIEW &&
+      status !== ApplicationStatus.APPLIED
+    ) {
       app.responseAt = new Date();
     }
     return this.applicationRepo.save(app);
@@ -93,24 +141,28 @@ export class ApplicationsService {
       })
       .getCount();
 
-    const responseRate =
-      total > 0
-        ? ((byStatus.find((s) => s.status !== ApplicationStatus.APPLIED)?.count || 0) / total) * 100
-        : 0;
+    // Employer responses (set from the mailbox by the responses module) over applications actually sent.
+    const sent = await this.applicationRepo.createQueryBuilder('app').where('app.appliedAt IS NOT NULL').getCount();
+    const responded = await this.applicationRepo.createQueryBuilder('app').where('app.appliedAt IS NOT NULL AND app.responseAt IS NOT NULL').getCount();
+    const responseRate = sent > 0 ? (responded / sent) * 100 : 0;
 
     return {
       total,
       last30Days,
       responseRate: Math.round(responseRate),
-      byStatus: Object.fromEntries(byStatus.map((s) => [s.status, parseInt(s.count)])),
-      byPlatform: Object.fromEntries(byPlatform.map((p) => [p.platform, parseInt(p.count)])),
+      byStatus: Object.fromEntries(
+        byStatus.map((s) => [s.status, parseInt(s.count)]),
+      ),
+      byPlatform: Object.fromEntries(
+        byPlatform.map((p) => [p.platform, parseInt(p.count)]),
+      ),
     };
   }
 
   async getRecentApplications(limit = 5) {
     return this.applicationRepo.find({
       relations: ['job'],
-      order: { appliedAt: 'DESC' },
+      order: { createdAt: 'DESC' },
       take: limit,
     });
   }
@@ -163,9 +215,12 @@ export class ApplicationsService {
     ];
     let successCount = 0;
     for (const s of successfulStatuses) {
-      successCount += await this.applicationRepo.count({ where: { status: s } });
+      successCount += await this.applicationRepo.count({
+        where: { status: s },
+      });
     }
-    const successRate = total > 0 ? Math.round((successCount / total) * 100) : 0;
+    const successRate =
+      total > 0 ? Math.round((successCount / total) * 100) : 0;
 
     // Average response time in days (appliedAt → responseAt)
     const withResponse = await this.applicationRepo

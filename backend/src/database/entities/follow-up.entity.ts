@@ -37,7 +37,11 @@ export class FollowUp {
   @Column({ type: 'text', nullable: true })
   message: string;
 
-  @Column({ type: 'enum', enum: FollowUpStatus, default: FollowUpStatus.PENDING })
+  @Column({
+    type: 'enum',
+    enum: FollowUpStatus,
+    default: FollowUpStatus.PENDING,
+  })
   status: FollowUpStatus;
 
   @Column({ nullable: true })

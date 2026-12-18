@@ -35,14 +35,18 @@ export class GlassdoorScraper extends BaseScraper {
       .then((t) => t?.trim() ?? '');
 
     const salaryRaw = await page
-      .locator('[data-test="salary-estimate"], .SalaryEstimate_salaryRange__brHFy')
+      .locator(
+        '[data-test="salary-estimate"], .SalaryEstimate_salaryRange__brHFy',
+      )
       .first()
       .textContent()
       .catch(() => '')
       .then((t) => t?.trim() ?? '');
 
     const jdText = await page
-      .locator('[class*="JobDetails_jobDescription"], [data-test="job-description"], .desc')
+      .locator(
+        '[class*="JobDetails_jobDescription"], [data-test="job-description"], .desc',
+      )
       .first()
       .textContent()
       .catch(() => '')

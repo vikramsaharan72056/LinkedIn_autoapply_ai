@@ -27,3 +27,52 @@ Thumbs.db
 # Logs
 *.log
 applications_log.csv
+
+# AutoApply runtime output
+backend/generated/
+backend/sessions/
+
+logs/
+backend/logs/
+
+# Android app build outputs
+android/android/
+android/dist-web/
+android/.expo/
+android/gradle-build.log
+android/gradle-trace.log
+android/google-services.json
+backend/data/firebase-service-account.json
+backend/generated/apk/
+backend/data/push-devices.json
+
+# ai-job-search framework (vendored clone with its own git history; personal profile lives only here)
+jobsearch/
+
+# Doctor incidents and file backups
+doctor/data/
+
+# WhatsApp reader: linked-device session keys and private messages (never commit)
+backend/data/whatsapp-auth/
+backend/data/whatsapp*.json
+
+# Employer-response tracker settings (names your employer and client domains)
+backend/data/responses.json
+
+# Contracts board: the Google Jobs kit (personal strategy, client contacts) and hunt settings
+backend/data/contracts/
+backend/data/contracts.json
+
+# Ubuntu deploy bundle (database dump, .env) and the server database password
+deploy/out/
+deploy/.env.db
+
+# Personal runtime data: answer bank, contacts, outreach, posts, judge state (public repo, never commit)
+backend/data/
+# Resumes and resume backups (personal)
+resumes/
+# Browser profile with session cookies
+test_playwright_session/
+# Personal answers for the Python assist script
+files/answer_bank.yaml
+files/jobs.db

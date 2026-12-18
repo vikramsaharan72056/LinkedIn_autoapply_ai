@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AutoApply Doctor</title>
+<style>
+  :root { --bg: #0f1117; --card: #171a23; --border: #262a36; --text: #e6e8ef; --muted: #8b93a7; --brand: #818cf8; --green: #34d399; --yellow: #fbbf24; --red: #f87171; --blue: #60a5fa; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 system-ui, Segoe UI, sans-serif; }
+  header { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  h1 { font-size: 17px; margin: 0; }
+  .muted { color: var(--muted); }
+  main { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; max-width: 1200px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); text-transform: uppercase; letter-spacing: .3px; }
+  .s-new, .s-waiting { color: var(--yellow); border-color: var(--yellow); }
+  .s-fixing { color: var(--blue); border-color: var(--blue); }
+  .s-fixed, .s-resolved { color: var(--green); border-color: var(--green); }
+  .s-failed { color: var(--red); border-color: var(--red); }
+  .s-observed, .s-ignored, .s-reverted { color: var(--muted); }
+  button { background: #1f2330; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; font-size: 12px; }
+  button:hover { border-color: var(--brand); }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  pre { background: #0b0d13; border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow: auto; max-height: 320px; font-size: 12px; white-space: pre-wrap; }
+  details summary { cursor: pointer; color: var(--muted); }
+  .title { font-weight: 600; }
+  .diff .add { color: var(--green); } .diff .del { color: var(--red); }
+  label.toggle { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .empty { color: var(--muted); padding: 24px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AutoApply Doctor</h1>
+  <span class="muted" id="summary">loading…</span>
+  <span style="flex:1"></span>
+  <label class="toggle"><input type="checkbox" id="autofix" /> Auto-fix with Claude</label>
+  <span class="muted" id="cfg"></span>
+</header>
+<main id="list"></main>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (iso) => (iso ? new Date(iso).toLocaleString() : '');
+async function post(url, body) { const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) }); if (!r.ok) alert((await r.json()).message || r.status); load(); }
+function diffHtml(d) { return d.split('\n').map((l) => `<span class="${l.startsWith('+') ? 'add' : l.startsWith('-') && !l.startsWith('---') ? 'del' : ''}">${esc(l)}</span>`).join('\n'); }
+async function load() {
+  const s = await (await fetch('/api/state')).json();
+  document.getElementById('autofix').checked = !!s.settings.autoFix;
+  document.getElementById('cfg').textContent = `model ${s.config.model} · grace ${s.config.gracePeriodSec}s · ${s.fixesThisHour}/${s.config.maxFixesPerHour} fixes this hour · watching ${s.logs.map((l) => l.name).join(', ')}`;
+  const open = s.incidents.filter((i) => ['new', 'waiting', 'fixing'].includes(i.status)).length;
+  const failed = s.incidents.filter((i) => i.status === 'failed').length;
+  document.getElementById('summary').textContent = `${open} open · ${failed} need you · ${s.incidents.length} recorded${s.fixing ? ' · Claude is fixing now' : ''}`;
+  const list = document.getElementById('list');
+  if (!s.incidents.length) { list.innerHTML = '<div class="card empty">No errors seen since the Doctor started. It only reads new log lines, so history is not replayed.</div>'; return; }
+  list.innerHTML = s.incidents.map((i) => `
+    <div class="card">
+      <div class="row">
+        <span class="badge s-${i.status}">${i.status}</span>
+        <span class="badge">${i.category}</span>
+        <span class="badge">${esc(i.source)}</span>
+        <span class="title">${esc(i.title)}</span>
+        <span class="muted">×${i.count} · first ${fmt(i.firstSeenAt)} · last ${fmt(i.lastSeenAt)}${i.attempts ? ` · ${i.attempts} attempt(s)` : ''}</span>
+      </div>
+      ${i.files?.length ? `<div class="muted" style="margin-top:4px">files: ${esc(i.files.join(', '))}</div>` : ''}
+      ${i.notes ? `<div style="margin-top:6px; white-space: pre-wrap">${esc(i.notes)}</div>` : ''}
+      ${i.fix ? `<div class="muted" style="margin-top:6px">Claude run: ${fmt(i.fix.startedAt)}${i.fix.endedAt ? ` → ${fmt(i.fix.endedAt)}` : ' (running)'}${i.fix.turns ? ` · ${i.fix.turns} turns` : ''}${i.fix.durationMs ? ` · ${Math.round(i.fix.durationMs / 1000)}s` : ''}${i.fix.files?.length ? ` · changed ${esc(i.fix.files.join(', '))}` : ''}</div>` : ''}
+      <div class="row" style="margin-top:8px">
+        ${['new', 'waiting', 'failed', 'observed', 'resolved', 'reverted'].includes(i.status) && i.fixable !== false ? `<button class="primary" onclick="post('/api/incidents/${i.id}/retry')">Fix with Claude now</button>` : ''}
+        ${i.status === 'ignored' ? `<button onclick="post('/api/incidents/${i.id}/reopen')">Reopen</button>` : `<button onclick="post('/api/incidents/${i.id}/ignore')">Ignore this error</button>`}
+        ${['new', 'waiting', 'failed', 'observed'].includes(i.status) ? `<button onclick="post('/api/incidents/${i.id}/resolve')">Mark resolved</button>` : ''}
+        ${i.backup?.files?.length && i.fix && i.status !== 'reverted' ? `<button onclick="if(confirm('Restore the implicated files to their state before the fix?')) post('/api/incidents/${i.id}/revert')">Revert the fix</button>` : ''}
+      </div>
+      <details style="margin-top:8px"><summary>Log excerpt</summary><pre>${esc(i.excerpt)}</pre></details>
+      ${i.fix?.result ? `<details style="margin-top:6px"><summary>What Claude said</summary><pre>${esc(i.fix.result)}</pre></details>` : ''}
+      ${i.fix?.diff ? `<details style="margin-top:6px"><summary>Diff of the implicated files</summary><pre class="diff">${diffHtml(i.fix.diff)}</pre></details>` : ''}
+    </div>`).join('');
+}
+document.getElementById('autofix').addEventListener('change', (e) => post('/api/settings', { autoFix: e.target.checked }));
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>

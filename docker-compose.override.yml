@@ -1,0 +1,5 @@
+﻿# Machine-local override (this PC already uses 6379 for another project's Valkey).
+services:
+  redis:
+    ports: !override
+      - '6380:6379'

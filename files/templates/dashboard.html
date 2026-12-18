@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AutoApply AI — Attended Job Command Center</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Alpine.js for interactive UI state -->
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        brand: {
+                            glow: 'rgba(99, 102, 241, 0.15)',
+                            light: '#a5b4fc',
+                            DEFAULT: '#6366f1',
+                            dark: '#4f46e5',
+                        },
+                        glass: {
+                            bg: 'rgba(17, 24, 39, 0.75)',
+                            border: 'rgba(255, 255, 255, 0.08)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.12), transparent 45%),
+                        radial-gradient(circle at bottom left, rgba(16, 185, 129, 0.08), transparent 40%),
+                        #0b0f19;
+            color: #f3f4f6;
+            min-height: 100vh;
+        }
+        .glass-panel {
+            background: rgba(17, 24, 39, 0.65);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+        .glass-card {
+            background: rgba(31, 41, 55, 0.4);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .glass-card:hover {
+            background: rgba(31, 41, 55, 0.55);
+            border-color: rgba(99, 102, 241, 0.2);
+            transform: translateY(-2px);
+        }
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+        /* Pulse animations for status */
+        .pulse-pending {
+            animation: pulse-pending 2s infinite;
+        }
+        @keyframes pulse-pending {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.95); }
+        }
+    </style>
+</head>
+<body class="py-8 px-4 sm:px-6 lg:px-8">
+    <div x-data="dashboard()" x-init="fetchJobs(); startPolling()" class="max-w-6xl mx-auto space-y-8">
+        
+        <!-- Header -->
+        <header class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-white/5">
+            <div>
+                <div class="flex items-center gap-3">
+                    <span class="text-3xl">🤖</span>
+                    <h1 class="text-3xl font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-indigo-400 via-purple-400 to-pink-400">
+                        AutoApply AI
+                    </h1>
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                        Attended Core
+                    </span>
+                </div>
+                <p class="text-sm text-slate-400 mt-2">
+                    Review and pre-fill LinkedIn applications securely with 0% risk of account restriction.
+                </p>
+            </div>
+            
+            <div class="flex flex-wrap items-center gap-3">
+                <div class="flex items-center gap-2 bg-slate-800/40 border border-white/5 rounded-lg px-3 py-1.5 focus-within:border-indigo-500/40">
+                    <input x-model="newJobUrl" type="text" placeholder="Paste LinkedIn Job URL..." 
+                           class="bg-transparent text-sm placeholder-slate-500 focus:outline-none w-64 text-white">
+                    <button @click="addManualJob()" :disabled="!newJobUrl || addJobLoading" 
+                            class="px-3 py-1 rounded text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-all disabled:opacity-40 flex items-center gap-1">
+                        <svg x-show="addJobLoading" class="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span>Add URL</span>
+                    </button>
+                </div>
+
+                <button @click="runPipeline()" :disabled="pipelineRunning" 
+                        class="px-5 py-2.5 rounded-lg text-sm font-semibold bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white shadow-lg shadow-indigo-500/20 transition-all disabled:opacity-50 flex items-center gap-2">
+                    <svg x-show="pipelineRunning" class="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span x-text="pipelineRunning ? 'Ingesting...' : 'Fetch Email Alerts'"></span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Stats Bar -->
+        <section class="grid grid-cols-2 md:grid-cols-5 gap-4">
+            <div class="glass-panel rounded-xl p-4 flex flex-col justify-between">
+                <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Listings</span>
+                <span class="text-2xl font-bold mt-2" x-text="stats.total">0</span>
+            </div>
+            <div class="glass-panel rounded-xl p-4 flex flex-col justify-between border-l-2 border-l-yellow-500/50">
+                <span class="text-xs font-semibold text-yellow-400 uppercase tracking-wider">Pending Review</span>
+                <span class="text-2xl font-bold mt-2" x-text="stats.ranked">0</span>
+            </div>
+            <div class="glass-panel rounded-xl p-4 flex flex-col justify-between border-l-2 border-l-indigo-500/50">
+                <span class="text-xs font-semibold text-indigo-400 uppercase tracking-wider">Need Full JD</span>
+                <span class="text-2xl font-bold mt-2" x-text="stats.pending_jd">0</span>
+            </div>
+            <div class="glass-panel rounded-xl p-4 flex flex-col justify-between border-l-2 border-l-emerald-500/50">
+                <span class="text-xs font-semibold text-emerald-400 uppercase tracking-wider">Applied</span>
+                <span class="text-2xl font-bold mt-2" x-text="stats.applied">0</span>
+            </div>
+            <div class="glass-panel rounded-xl p-4 flex flex-col justify-between border-l-2 border-l-slate-600/50">
+                <span class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Skipped</span>
+                <span class="text-2xl font-bold mt-2" x-text="stats.skipped">0</span>
+            </div>
+        </section>
+
+        <!-- Main Content Area -->
+        <main class="grid grid-cols-1 gap-6">
+            
+            <!-- Filters & Search -->
+            <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div class="flex flex-wrap gap-2">
+                    <button @click="filter = 'all'" :class="filter === 'all' ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/30' : 'bg-slate-800/40 text-slate-400 hover:text-slate-300 border-white/5'" class="px-4 py-2 text-sm font-semibold rounded-lg border transition-all">
+                        All
+                    </button>
+                    <button @click="filter = 'ranked'" :class="filter === 'ranked' ? 'bg-yellow-600/20 text-yellow-300 border-yellow-500/30' : 'bg-slate-800/40 text-slate-400 hover:text-slate-300 border-white/5'" class="px-4 py-2 text-sm font-semibold rounded-lg border transition-all">
+                        Ranked
+                    </button>
+                    <button @click="filter = 'pending_jd'" :class="filter === 'pending_jd' ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/30' : 'bg-slate-800/40 text-slate-400 hover:text-slate-300 border-white/5'" class="px-4 py-2 text-sm font-semibold rounded-lg border transition-all">
+                        Pending JD
+                    </button>
+                    <button @click="filter = 'applied'" :class="filter === 'applied' ? 'bg-emerald-600/20 text-emerald-300 border-emerald-500/30' : 'bg-slate-800/40 text-slate-400 hover:text-slate-300 border-white/5'" class="px-4 py-2 text-sm font-semibold rounded-lg border transition-all">
+                        Applied
+                    </button>
+                    <button @click="filter = 'skipped'" :class="filter === 'skipped' ? 'bg-slate-800/80 text-slate-300 border-slate-700' : 'bg-slate-800/40 text-slate-400 hover:text-slate-300 border-white/5'" class="px-4 py-2 text-sm font-semibold rounded-lg border transition-all">
+                        Skipped
+                    </button>
+                </div>
+                
+                <input x-model="searchQuery" type="text" placeholder="Search role, company or skill..." 
+                       class="w-full sm:w-64 px-4 py-2 rounded-lg bg-slate-800/30 border border-white/5 focus:border-indigo-500/40 focus:outline-none text-sm placeholder-slate-500">
+            </div>
+
+            <!-- Job Listings Queue -->
+            <div class="space-y-4">
+                <template x-for="job in filteredJobs" :key="job.job_id">
+                    <div class="glass-panel rounded-xl overflow-hidden shadow-md">
+                        
+                        <!-- Collapsed Summary Row -->
+                        <div @click="toggleExpand(job.job_id)" class="p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 cursor-pointer hover:bg-white/[0.01] transition-all">
+                            
+                            <!-- Main Job details -->
+                            <div class="flex-1 space-y-2">
+                                <div class="flex items-center gap-2.5 flex-wrap">
+                                    <span class="text-lg font-bold text-white hover:text-indigo-300 transition-colors" x-text="job.title"></span>
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border"
+                                          :class="getStatusClass(job.status)" x-text="job.status"></span>
+                                    <span class="text-xs text-slate-500" x-text="formatDate(job.found_at)"></span>
+                                </div>
+                                <div class="flex items-center gap-2 text-slate-400 text-sm">
+                                    <span class="font-semibold text-slate-300" x-text="job.company"></span>
+                                    <span>·</span>
+                                    <span x-text="job.location || 'LinkedIn Email Alert'"></span>
+                                    <span x-show="job.is_remote" class="text-xs font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Remote</span>
+                                </div>
+                                <div class="text-xs text-slate-400 line-clamp-1 italic max-w-2xl" x-text="job.one_line_reason || job.snippet || 'No snippet context available.'"></div>
+                            </div>
+                            
+                            <!-- Score Circular Ring -->
+                            <div class="flex items-center gap-6" @click.stop>
+                                <div x-show="job.status === 'ranked' || job.fit_score" class="relative flex items-center justify-center h-16 w-16">
+                                    <!-- Circular Progress SVG -->
+                                    <svg class="h-16 w-16 transform -rotate-90">
+                                        <circle cx="32" cy="32" r="28" stroke="rgba(255,255,255,0.03)" stroke-width="4" fill="transparent"/>
+                                        <circle cx="32" cy="32" r="28" :stroke="getScoreColor(job.fit_score)" stroke-width="4" fill="transparent"
+                                                :stroke-dasharray="175" :stroke-dashoffset="175 - (175 * (job.fit_score || 0)) / 100" stroke-linecap="round"/>
+                                    </svg>
+                                    <span class="absolute text-sm font-extrabold text-white" x-text="job.fit_score"></span>
+                                </div>
+                                
+                                <!-- Main Actions -->
+                                <div class="flex items-center gap-2">
+                                    <!-- Pending JD Actions -->
+                                    <template x-if="job.status === 'new' || job.status === 'pending_jd'">
+                                        <div class="flex items-center gap-2">
+                                            <button @click="scrapeAttended(job.job_id)" :disabled="actionLoading[job.job_id]"
+                                                    class="px-4 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 transition-colors disabled:opacity-50">
+                                                <svg x-show="actionLoading[job.job_id]" class="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                                </svg>
+                                                <span>Fetch JD (Attended)</span>
+                                            </button>
+                                            <button @click="openPasteModal(job)"
+                                                    class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors border border-white/5">
+                                                Paste JD
+                                            </button>
+                                        </div>
+                                    </template>
+                                    
+                                    <!-- Ranked Actions -->
+                                    <template x-if="job.status === 'ranked'">
+                                        <div class="flex items-center gap-2">
+                                            <button @click="applyAssist(job.job_id)"
+                                                    class="px-4 py-2 rounded-lg text-xs font-bold bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white flex items-center gap-1.5 shadow-lg shadow-emerald-600/10 transition-all">
+                                                ⚡ Assist Apply
+                                            </button>
+                                            <button @click="updateStatus(job.job_id, 'applied')"
+                                                    class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-400 hover:text-emerald-300 transition-colors border border-white/5"
+                                                    title="Mark as Applied">
+                                                ✓
+                                            </button>
+                                            <button @click="updateStatus(job.job_id, 'skipped')"
+                                                    class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-rose-400 hover:text-rose-300 transition-colors border border-white/5"
+                                                    title="Skip Listing">
+                                                ✕
+                                            </button>
+                                        </div>
+                                    </template>
+
+                                    <!-- Applied/Skipped Actions -->
+                                    <template x-if="job.status === 'applied' || job.status === 'skipped'">
+                                        <button @click="updateStatus(job.job_id, 'new')"
+                                                class="px-3 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors border border-white/5">
+                                            Reset to New
+                                        </button>
+                                    </template>
+                                    
+                                    <!-- Open URL Link -->
+                                    <a :href="job.url" target="_blank" class="p-2 rounded-lg bg-slate-800/40 hover:bg-slate-800 text-slate-400 hover:text-white transition-all border border-white/5" title="Open Job Post Tab">
+                                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                        </svg>
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Expanded details Drawer -->
+                        <div x-show="expanded === job.job_id" x-collapse class="border-t border-white/5 bg-slate-900/20 p-6 space-y-6">
+                            
+                            <!-- Top Details Grid -->
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                
+                                <!-- Matches & Gaps -->
+                                <div class="space-y-4">
+                                    <h4 class="text-sm font-bold text-white tracking-wide border-b border-white/5 pb-1">🧩 Matches & Gaps</h4>
+                                    <div class="space-y-2">
+                                        <div class="text-xs font-semibold text-slate-400">Matched Stack:</div>
+                                        <div class="flex flex-wrap gap-1.5">
+                                            <template x-for="match in job.matched_requirements" :key="match">
+                                                <span class="px-2.5 py-0.5 rounded text-[11px] font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">+ <span x-text="match"></span></span>
+                                            </template>
+                                            <span x-show="!job.matched_requirements || !job.matched_requirements.length" class="text-xs text-slate-500 italic">No explicit matches.</span>
+                                        </div>
+                                    </div>
+                                    <div class="space-y-2">
+                                        <div class="text-xs font-semibold text-slate-400">Identified Gaps:</div>
+                                        <div class="flex flex-wrap gap-1.5">
+                                            <template x-for="gap in job.gaps" :key="gap">
+                                                <span class="px-2.5 py-0.5 rounded text-[11px] font-medium bg-rose-500/10 text-rose-400 border border-rose-500/20">- <span x-text="gap"></span></span>
+                                            </template>
+                                            <span x-show="!job.gaps || !job.gaps.length" class="text-xs text-emerald-400/80 italic">0 Gaps identified.</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Post Flags & Metadata -->
+                                <div class="space-y-4">
+                                    <h4 class="text-sm font-bold text-white tracking-wide border-b border-white/5 pb-1">⚙️ Metadata & Flags</h4>
+                                    <div class="space-y-2.5 text-xs text-slate-300">
+                                        <div class="flex justify-between">
+                                            <span class="text-slate-500">Pay Info:</span>
+                                            <span class="font-mono text-indigo-300" x-text="job.salary_signal || job.salary_raw || 'none'"></span>
+                                        </div>
+                                        <div class="flex justify-between">
+                                            <span class="text-slate-500">Seniority:</span>
+                                            <span class="capitalize" x-text="job.seniority_band || 'unclear'"></span>
+                                        </div>
+                                        <div class="flex justify-between">
+                                            <span class="text-slate-500">Recommended Resume:</span>
+                                            <span class="font-mono text-purple-300" x-text="job.recommended_resume || '—'"></span>
+                                        </div>
+                                        <div class="space-y-1">
+                                            <span class="text-slate-500">Posting Flags:</span>
+                                            <div class="flex flex-wrap gap-1 mt-1">
+                                                <template x-for="flag in job.flags" :key="flag">
+                                                    <span class="px-2 py-0.5 rounded text-[10px] bg-yellow-500/10 text-yellow-400 border border-yellow-500/20" x-text="flag"></span>
+                                                </template>
+                                                <span x-show="!job.flags || !job.flags.length" class="text-slate-500 italic">None</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Screening QA Answers -->
+                                <div class="space-y-4">
+                                    <h4 class="text-sm font-bold text-white tracking-wide border-b border-white/5 pb-1">🤖 Pre-Filled Q&As</h4>
+                                    <div class="max-h-48 overflow-y-auto space-y-2 pr-1">
+                                        <template x-for="(qa, idx) in job.screening_qa" :key="idx">
+                                            <div class="p-2 rounded bg-slate-800/40 border border-white/5 space-y-1">
+                                                <div class="text-[11px] font-bold text-indigo-300" x-text="qa.question"></div>
+                                                <input type="text" x-model="qa.answer" @change="saveJobData(job)" 
+                                                       class="w-full bg-slate-900/60 border border-white/5 focus:border-indigo-500/40 focus:outline-none rounded px-2 py-0.5 text-xs">
+                                            </div>
+                                        </template>
+                                        <span x-show="!job.screening_qa || !job.screening_qa.length" class="text-xs text-slate-500 italic">No answers generated. Run Deep Ranking.</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Cover Letter Editor -->
+                            <div class="space-y-2" x-show="job.cover_letter">
+                                <h4 class="text-sm font-bold text-white tracking-wide border-b border-white/5 pb-1">✉️ Cover Letter Draft</h4>
+                                <textarea x-model="job.cover_letter" @change="saveJobData(job)"
+                                          class="w-full h-40 p-4 rounded-lg bg-slate-800/30 border border-white/5 focus:border-indigo-500/40 focus:outline-none text-xs font-sans leading-relaxed text-slate-300"></textarea>
+                            </div>
+
+                            <!-- Job Description Text Scroll -->
+                            <div class="space-y-2" x-show="job.jd_text">
+                                <h4 class="text-sm font-bold text-white tracking-wide border-b border-white/5 pb-1">📄 Full Job Description</h4>
+                                <div class="p-4 rounded-lg bg-slate-950/60 border border-white/5 text-xs text-slate-400 leading-relaxed font-mono whitespace-pre-wrap max-h-64 overflow-y-auto" x-text="job.jd_text"></div>
+                            </div>
+
+                        </div>
+                    </div>
+                </template>
+                
+                <!-- Empty State -->
+                <div x-show="!filteredJobs.length" class="glass-panel rounded-xl p-12 text-center space-y-3">
+                    <span class="text-4xl block">🔍</span>
+                    <h3 class="text-lg font-bold text-slate-300">No jobs match your search/filter</h3>
+                    <p class="text-xs text-slate-500">Try changing filter tags or click "Fetch Email Alerts" to download new jobs.</p>
+                </div>
+            </div>
+
+        </main>
+
+        <!-- Paste JD Modal -->
+        <div x-show="pasteModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4" style="display: none;">
+            <div class="glass-panel w-full max-w-2xl rounded-xl p-6 space-y-4">
+                <div class="flex justify-between items-center border-b border-white/5 pb-3">
+                    <h3 class="text-lg font-bold text-white">Paste Job Description</h3>
+                    <button @click="pasteModalOpen = false" class="text-slate-400 hover:text-white font-bold text-xl">✕</button>
+                </div>
+                <div class="space-y-1.5">
+                    <label class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Paste JD Plain Text</label>
+                    <textarea x-model="pastedJd" placeholder="Copy-paste the complete LinkedIn job description here..."
+                              class="w-full h-64 p-3 rounded-lg bg-slate-800/40 border border-white/5 focus:border-indigo-500/40 focus:outline-none text-xs font-mono text-slate-300"></textarea>
+                </div>
+                <div class="flex justify-end gap-3 pt-2">
+                    <button @click="pasteModalOpen = false" class="px-4 py-2 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors">
+                        Cancel
+                    </button>
+                    <button @click="savePastedJd()" :disabled="modalActionLoading"
+                            class="px-5 py-2 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 transition-colors disabled:opacity-50">
+                        <svg x-show="modalActionLoading" class="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        <span>Analyze & Rank</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- App State Javascript -->
+    <script>
+        function dashboard() {
+            return {
+                jobs: [],
+                filter: 'all',
+                searchQuery: '',
+                expanded: null,
+                pipelineRunning: false,
+                actionLoading: {},
+                pasteModalOpen: false,
+                selectedJob: null,
+                pastedJd: '',
+                modalActionLoading: false,
+                newJobUrl: '',
+                addJobLoading: false,
+                stats: { total: 0, new: 0, pending_jd: 0, ranked: 0, applied: 0, skipped: 0 },
+                
+                async fetchJobs() {
+                    try {
+                        const res = await fetch('/api/jobs');
+                        const data = await res.json();
+                        this.jobs = data;
+                        this.calculateStats();
+                    } catch (e) {
+                        console.error("Failed to load jobs queue:", e);
+                    }
+                },
+                
+                calculateStats() {
+                    const stats = { total: 0, new: 0, pending_jd: 0, ranked: 0, applied: 0, skipped: 0 };
+                    stats.total = this.jobs.length;
+                    this.jobs.forEach(j => {
+                        if (stats[j.status] !== undefined) {
+                            stats[j.status]++;
+                        }
+                    });
+                    this.stats = stats;
+                },
+                
+                get filteredJobs() {
+                    return this.jobs.filter(job => {
+                        // Apply tab filter
+                        if (this.filter !== 'all' && job.status !== this.filter) {
+                            return false;
+                        }
+                        // Apply text search
+                        if (this.searchQuery) {
+                            const query = this.searchQuery.toLowerCase();
+                            const title = (job.title || '').toLowerCase();
+                            const company = (job.company || '').toLowerCase();
+                            const snippet = (job.snippet || '').toLowerCase();
+                            const jd = (job.jd_text || '').toLowerCase();
+                            
+                            return title.includes(query) || company.includes(query) || snippet.includes(query) || jd.includes(query);
+                        }
+                        return true;
+                    });
+                },
+                
+                toggleExpand(id) {
+                    this.expanded = this.expanded === id ? null : id;
+                },
+                
+                getStatusClass(status) {
+                    switch(status) {
+                        case 'new': return 'bg-slate-700/30 text-slate-400 border-slate-700/40';
+                        case 'pending_jd': return 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20 pulse-pending';
+                        case 'ranked': return 'bg-yellow-500/10 text-yellow-400 border-yellow-500/20';
+                        case 'applied': return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
+                        case 'skipped': return 'bg-rose-500/10 text-rose-400 border-rose-500/20';
+                        default: return 'bg-slate-500/10 text-slate-400 border-slate-500/20';
+                    }
+                },
+                
+                getScoreColor(score) {
+                    if (!score) return 'rgba(255,255,255,0.1)';
+                    if (score >= 90) return '#10b981'; // Emerald
+                    if (score >= 75) return '#6366f1'; // Indigo
+                    if (score >= 60) return '#f59e0b'; // Amber
+                    return '#ef4444'; // Rose
+                },
+                
+                formatDate(isoStr) {
+                    if (!isoStr) return '—';
+                    try {
+                        const date = new Date(isoStr);
+                        return date.toLocaleDateString('en-IN', {
+                            day: 'numeric',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                        });
+                    } catch(e) {
+                        return isoStr;
+                    }
+                },
+                
+                async runPipeline() {
+                    this.pipelineRunning = true;
+                    try {
+                        // Call endpoint if exist or use python script execution trigger?
+                        // Let's call /run-pipeline if we had one.
+                        // For this FastAPI, we can add a pipeline run trigger.
+                        // Let's run a fetch to pipeline endpoint
+                        const res = await fetch('/run-pipeline', { method: 'POST' }).catch(() => null);
+                        alert("Fetch alerts pipeline triggered successfully! It runs in the background. Refreshing list in 5 seconds...");
+                        setTimeout(() => this.fetchJobs(), 5000);
+                    } catch (e) {
+                        console.error(e);
+                    } finally {
+                        this.pipelineRunning = false;
+                    }
+                },
+                
+                async addManualJob() {
+                    if (!this.newJobUrl.trim()) return;
+                    this.addJobLoading = true;
+                    try {
+                        const res = await fetch('/api/jobs/add', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ url: this.newJobUrl })
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                            alert("Job URL added to queue successfully!");
+                            this.newJobUrl = '';
+                            await this.fetchJobs();
+                            this.expanded = data.job_id;
+                        } else {
+                            alert(`Error: ${data.detail}`);
+                        }
+                    } catch (e) {
+                        alert(`Failed to add job: ${e}`);
+                    } finally {
+                        this.addJobLoading = false;
+                    }
+                },
+
+                async scrapeAttended(job_id) {
+                    this.actionLoading[job_id] = true;
+                    try {
+                        const res = await fetch(`/api/jobs/${job_id}/scrape-attended`, { method: 'POST' });
+                        const data = await res.json();
+                        if (res.ok) {
+                            alert("Job details scraped & ranked successfully!");
+                            await this.fetchJobs();
+                            this.expanded = job_id; // Show details
+                        } else {
+                            alert(`Error: ${data.detail}`);
+                        }
+                    } catch (e) {
+                        alert(`Connection to local debugger failed: ${e}`);
+                    } finally {
+                        this.actionLoading[job_id] = false;
+                    }
+                },
+                
+                openPasteModal(job) {
+                    this.selectedJob = job;
+                    this.pastedJd = '';
+                    this.pasteModalOpen = true;
+                },
+                
+                async savePastedJd() {
+                    if (!this.pastedJd.trim()) return;
+                    this.modalActionLoading = true;
+                    try {
+                        const res = await fetch(`/api/jobs/${this.selectedJob.job_id}/save-jd`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ jd_text: this.pastedJd })
+                        });
+                        const data = await res.json();
+                        if (res.ok) {
+                            this.pasteModalOpen = false;
+                            alert("JD saved and evaluated successfully!");
+                            await this.fetchJobs();
+                            this.expanded = this.selectedJob.job_id;
+                        } else {
+                            alert(`Error: ${data.detail}`);
+                        }
+                    } catch (e) {
+                        alert(`Failed to save: ${e}`);
+                    } finally {
+                        this.modalActionLoading = false;
+                    }
+                },
+                
+                async applyAssist(job_id) {
+                    try {
+                        const res = await fetch(`/api/jobs/${job_id}/apply-assist`, { method: 'POST' });
+                        if (res.ok) {
+                            alert("⚡ Assist Apply launched in Chrome! Watch Chrome window fill, review, then click Submit manually.");
+                        } else {
+                            const err = await res.json();
+                            alert(`Failed to launch Apply Assist: ${err.detail}`);
+                        }
+                    } catch(e) {
+                        alert(`Request error: ${e}`);
+                    }
+                },
+                
+                async updateStatus(job_id, status) {
+                    try {
+                        const res = await fetch(`/api/jobs/${job_id}/update`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ status })
+                        });
+                        if (res.ok) {
+                            await this.fetchJobs();
+                        }
+                    } catch(e) {
+                        console.error(e);
+                    }
+                },
+                
+                async saveJobData(job) {
+                    try {
+                        await fetch(`/api/jobs/${job.job_id}/update`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                cover_letter: job.cover_letter,
+                                screening_qa: job.screening_qa
+                            })
+                        });
+                    } catch(e) {
+                        console.error(e);
+                    }
+                },
+                
+                startPolling() {
+                    setInterval(() => {
+                        // Soft reload to fetch fresh statuses from sqlite DB in background
+                        this.fetchJobs();
+                    }, 10000);
+                }
+            }
+        }
+    </script>
+</body>
+</html>

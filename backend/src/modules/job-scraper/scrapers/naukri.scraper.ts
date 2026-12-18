@@ -10,31 +10,36 @@ export class NaukriScraper extends BaseScraper {
       .locator('h1.jd-header-title, .styles_jd-header-title__rZwM1')
       .first()
       .textContent()
-      .catch(() => '').then((t) => t?.trim() ?? '');
+      .catch(() => '')
+      .then((t) => t?.trim() ?? '');
 
     const company = await page
       .locator('.jd-header-comp-name a, .styles_jd-header-comp-name__MvqAI')
       .first()
       .textContent()
-      .catch(() => '').then((t) => t?.trim() ?? '');
+      .catch(() => '')
+      .then((t) => t?.trim() ?? '');
 
     const location = await page
       .locator('.location, .styles_jhc__loc__W_pVs')
       .first()
       .textContent()
-      .catch(() => '').then((t) => t?.trim() ?? '');
+      .catch(() => '')
+      .then((t) => t?.trim() ?? '');
 
     const salaryRaw = await page
       .locator('.salary-container span, .styles_jhc__salary__jdfEC')
       .first()
       .textContent()
-      .catch(() => '').then((t) => t?.trim() ?? '');
+      .catch(() => '')
+      .then((t) => t?.trim() ?? '');
 
     const jdText = await page
       .locator('.job-desc, .styles_job-desc-container__txpYf, #job_jd')
       .first()
       .textContent()
-      .catch(() => '').then((t) => t?.trim() ?? '');
+      .catch(() => '')
+      .then((t) => t?.trim() ?? '');
 
     return {
       title,

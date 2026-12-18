@@ -2,33 +2,30 @@
   "expo": {
     "name": "AutoApply AI",
     "slug": "autoapply-ai",
-    "version": "1.0.0",
+    "version": "2.0.0",
+    "scheme": "autoapply",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "backgroundColor": "#0f0f1a"
-    },
     "android": {
       "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#6366f1"
       },
       "package": "com.autoapply.ai",
-      "permissions": [
-        "BIND_NOTIFICATION_LISTENER_SERVICE",
-        "RECEIVE_BOOT_COMPLETED",
-        "VIBRATE",
-        "POST_NOTIFICATIONS",
-        "INTERNET"
-      ]
+      "permissions": ["POST_NOTIFICATIONS", "VIBRATE", "INTERNET"]
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/icon.png"
     },
     "plugins": [
-      [
-        "expo-notifications",
-        {
-          "color": "#6366f1"
-        }
-      ]
+      ["expo-splash-screen", { "image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#0a0e1a" }],
+      ["expo-notifications", { "color": "#6366f1", "sounds": ["./assets/alarm.wav"] }],
+      "expo-secure-store",
+      "expo-web-browser",
+      ["expo-build-properties", { "android": { "usesCleartextTraffic": true, "useLegacyPackaging": true } }]
     ]
   }
 }

@@ -214,7 +214,7 @@ export const FollowUpsPage: React.FC = () => {
       </div>
 
       {/* Stats */}
-      <div className="stats-grid stagger-children" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: '24px' }}>
+      <div className="stats-grid stagger-children" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginBottom: '14px' }}>
         {[
           { label: 'Total Follow-ups', value: totalCount, icon: Mail, color: '#6366f1', bg: 'rgba(99,102,241,0.1)' },
           { label: 'Pending', value: pendingCount, icon: Clock, color: '#f59e0b', bg: 'rgba(245,158,11,0.1)' },

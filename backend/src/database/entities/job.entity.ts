@@ -4,7 +4,7 @@ import {
   Column,
   CreateDateColumn,
   UpdateDateColumn,
-  OneToMany,
+  Index,
 } from 'typeorm';
 
 export enum JobPlatform {
@@ -17,6 +17,7 @@ export enum JobPlatform {
   CUTSHORT = 'cutshort',
   INTERNSHALA = 'internshala',
   YC_JOBS = 'yc_jobs',
+  HIRIST = 'hirist',
   OTHER = 'other',
 }
 
@@ -29,6 +30,14 @@ export enum FilterResult {
   PENDING = 'pending',
 }
 
+/** Where a job sits in the Claude assessment pipeline. */
+export enum AssessmentStatus {
+  NONE = 'none',
+  PENDING = 'pending',
+  DONE = 'done',
+  SKIPPED = 'skipped',
+}
+
 @Entity('jobs')
 export class Job {
   @PrimaryGeneratedColumn('uuid')
@@ -36,6 +45,11 @@ export class Job {
 
   @Column({ unique: true })
   url: string;
+
+  /** LinkedIn numeric job id (from /jobs/view/<id> or currentJobId). */
+  @Index()
+  @Column({ nullable: true })
+  linkedinJobId: string;
 
   @Column()
   title: string;
@@ -46,6 +60,10 @@ export class Job {
   @Column({ type: 'enum', enum: JobPlatform, default: JobPlatform.OTHER })
   platform: JobPlatform;
 
+  /** Where we first saw the job: 'scan' (LinkedIn list), 'email' (job-alert email), 'url' (pasted). */
+  @Column({ default: 'scan' })
+  source: string;
+
   @Column({ nullable: true })
   salaryRaw: string;
 
@@ -54,6 +72,42 @@ export class Job {
 
   @Column({ default: false })
   isRemote: boolean;
+
+  @Column({ default: false })
+  isEasyApply: boolean;
+
+  /** LinkedIn already shows this job as "Applied" for the logged-in user. */
+  @Column({ default: false })
+  alreadyApplied: boolean;
+
+  /** Posting shows "No longer accepting applications" (or was removed). */
+  @Column({ default: false })
+  isClosed: boolean;
+
+  @Column({ nullable: true })
+  applicantsText: string;
+
+  /** Posting guard verdict on the description text: 'none' | 'low' (hidden characters) | 'high' (instructions aimed at a model). */
+  @Column({ nullable: true })
+  guardRisk: string;
+
+  @Column('text', { array: true, default: [] })
+  guardFindings: string[];
+
+  @Column({ nullable: true })
+  postedText: string;
+
+  /** When the posting went up (from postedText at the time it was read); drives the Hirist freshness rule. */
+  @Column({ type: 'timestamptz', nullable: true })
+  postedAt: Date | null;
+
+  /** Hirist: posted "through a third party tool", so no recruiter reads applications on Hirist. */
+  @Column({ type: 'boolean', nullable: true })
+  viaThirdParty: boolean | null;
+
+  /** Experience range as the portal states it, e.g. "3 - 6 yrs" (Hirist list cards and job pages). */
+  @Column({ type: 'varchar', length: 40, nullable: true })
+  experienceText: string | null;
 
   @Column({ type: 'text', nullable: true })
   jdText: string;
@@ -72,6 +126,41 @@ export class Job {
 
   @Column({ type: 'text', nullable: true })
   filterReason: string;
+
+  /** Fast local relevance score (0-100) computed at scan time. */
+  @Column({ type: 'int', nullable: true })
+  preScore: number;
+
+  @Column('text', { array: true, default: [] })
+  preScoreReasons: string[];
+
+  @Column({
+    type: 'enum',
+    enum: AssessmentStatus,
+    default: AssessmentStatus.NONE,
+  })
+  assessmentStatus: AssessmentStatus;
+
+  /** "Assess first": a higher value puts the job at the top of the Claude Desktop queue (0 = normal order by pre-score). */
+  @Column({ type: 'int', default: 0 })
+  assessPriority: number;
+
+  /** Full structured assessment returned by Claude (Desktop or API). */
+  @Column({ type: 'jsonb', nullable: true })
+  assessment: Record<string, any>;
+
+  @Column({ type: 'int', nullable: true })
+  assessmentScore: number;
+
+  @Column({ nullable: true })
+  assessmentVerdict: string;
+
+  /** 'claude-desktop' | 'claude-api' */
+  @Column({ nullable: true })
+  assessedBy: string;
+
+  @Column({ nullable: true })
+  assessedAt: Date;
 
   @CreateDateColumn()
   scrapedAt: Date;

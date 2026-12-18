@@ -7,28 +7,36 @@ export class IndeedScraper extends BaseScraper {
     await page.waitForTimeout(2000);
 
     const title = await page
-      .locator('h1.jobsearch-JobInfoHeader-title, [data-testid="jobsearch-JobInfoHeader-title"]')
+      .locator(
+        'h1.jobsearch-JobInfoHeader-title, [data-testid="jobsearch-JobInfoHeader-title"]',
+      )
       .first()
       .textContent()
       .catch(() => '')
       .then((t) => t?.trim() ?? '');
 
     const company = await page
-      .locator('[data-testid="inlineHeader-companyName"] a, .jobsearch-InlineCompanyRating a')
+      .locator(
+        '[data-testid="inlineHeader-companyName"] a, .jobsearch-InlineCompanyRating a',
+      )
       .first()
       .textContent()
       .catch(() => '')
       .then((t) => t?.trim() ?? '');
 
     const location = await page
-      .locator('[data-testid="job-location"], .jobsearch-JobInfoHeader-subtitle div:last-child')
+      .locator(
+        '[data-testid="job-location"], .jobsearch-JobInfoHeader-subtitle div:last-child',
+      )
       .first()
       .textContent()
       .catch(() => '')
       .then((t) => t?.trim() ?? '');
 
     const salaryRaw = await page
-      .locator('[id="salaryInfoAndJobType"] span, .jobsearch-JobMetadataHeader-item')
+      .locator(
+        '[id="salaryInfoAndJobType"] span, .jobsearch-JobMetadataHeader-item',
+      )
       .first()
       .textContent()
       .catch(() => '')

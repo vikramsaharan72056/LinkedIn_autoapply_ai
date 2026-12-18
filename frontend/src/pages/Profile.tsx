@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation } from '@tanstack/react-query';
-import { RefreshCw, Save, Upload } from 'lucide-react';
+import { RefreshCw, Save } from 'lucide-react';
 
 const LinkedInIcon = ({ size = 18, color = '#0a66c2' }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill={color} xmlns="http://www.w3.org/2000/svg">
@@ -14,6 +14,7 @@ const GithubIcon = ({ size = 18, color = 'currentColor' }) => (
   </svg>
 ); import { apiClient } from '../lib/api';
 import toast from 'react-hot-toast';
+import { AnswerBankEditor } from '../components/AnswerBankEditor';
 
 export const ProfilePage: React.FC = () => {
   const [linkedInData, setLinkedInData] = useState({
@@ -63,10 +64,10 @@ export const ProfilePage: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
         {/* LinkedIn Section */}
         <div className="card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
             <div style={{
               width: '36px', height: '36px', borderRadius: '8px',
               background: 'rgba(10,102,194,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'center'
@@ -124,9 +125,9 @@ export const ProfilePage: React.FC = () => {
         </div>
 
         {/* GitHub Section */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <div className="card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
               <div style={{
                 width: '36px', height: '36px', borderRadius: '8px',
                 background: 'rgba(255,255,255,0.05)', display: 'flex', alignItems: 'center', justifyContent: 'center'
@@ -187,6 +188,9 @@ export const ProfilePage: React.FC = () => {
             )}
           </div>
         </div>
+      </div>
+      <div style={{ marginTop: '24px' }}>
+        <AnswerBankEditor />
       </div>
     </div>
   );

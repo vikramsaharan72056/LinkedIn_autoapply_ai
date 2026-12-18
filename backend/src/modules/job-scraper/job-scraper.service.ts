@@ -24,13 +24,16 @@ export class JobScraperService {
   detectPlatform(url: string): JobPlatform {
     if (url.includes('linkedin.com')) return JobPlatform.LINKEDIN;
     if (url.includes('naukri.com')) return JobPlatform.NAUKRI;
-    if (url.includes('instahire.in') || url.includes('instahire.com')) return JobPlatform.INSTAHIRE;
-    if (url.includes('wellfound.com') || url.includes('angel.co')) return JobPlatform.WELLFOUND;
+    if (url.includes('instahire.in') || url.includes('instahire.com'))
+      return JobPlatform.INSTAHIRE;
+    if (url.includes('wellfound.com') || url.includes('angel.co'))
+      return JobPlatform.WELLFOUND;
     if (url.includes('indeed.com')) return JobPlatform.INDEED;
     if (url.includes('glassdoor.com')) return JobPlatform.GLASSDOOR;
     if (url.includes('cutshort.io')) return JobPlatform.CUTSHORT;
     if (url.includes('internshala.com')) return JobPlatform.INTERNSHALA;
-    if (url.includes('ycombinator.com') || url.includes('workatastartup.com')) return JobPlatform.YC_JOBS;
+    if (url.includes('ycombinator.com') || url.includes('workatastartup.com'))
+      return JobPlatform.YC_JOBS;
     return JobPlatform.OTHER;
   }
 

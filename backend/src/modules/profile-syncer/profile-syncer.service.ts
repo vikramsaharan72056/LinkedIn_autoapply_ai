@@ -30,7 +30,14 @@ export class ProfileSyncerService {
     );
 
     // Fetch pinned repos via GraphQL (if token available)
-    const projects: { name: string; description: string; techStack: string[]; url: string; stars: number; readme?: string }[] = [];
+    const projects: {
+      name: string;
+      description: string;
+      techStack: string[];
+      url: string;
+      stars: number;
+      readme?: string;
+    }[] = [];
     for (const repo of repos) {
       const project: any = {
         name: repo.name,
@@ -46,7 +53,9 @@ export class ProfileSyncerService {
           `https://api.github.com/repos/${username}/${repo.name}/readme`,
           { headers },
         );
-        const readmeContent = Buffer.from(readme.content, 'base64').toString('utf-8');
+        const readmeContent = Buffer.from(readme.content, 'base64').toString(
+          'utf-8',
+        );
         project.readme = readmeContent.substring(0, 1000); // First 1000 chars
       } catch {}
 
@@ -66,7 +75,9 @@ export class ProfileSyncerService {
       where: { source: ProfileSource.GITHUB },
     });
 
-    const profile = existingProfile || this.profileRepo.create({ source: ProfileSource.GITHUB });
+    const profile =
+      existingProfile ||
+      this.profileRepo.create({ source: ProfileSource.GITHUB });
 
     profile.rawData = { repos, projects };
     profile.projects = projects.map((p) => ({
@@ -84,7 +95,9 @@ export class ProfileSyncerService {
   }
 
   async getLinkedInProfile(): Promise<Profile | null> {
-    return this.profileRepo.findOne({ where: { source: ProfileSource.LINKEDIN } });
+    return this.profileRepo.findOne({
+      where: { source: ProfileSource.LINKEDIN },
+    });
   }
 
   async updateLinkedInProfile(data: {
@@ -99,7 +112,8 @@ export class ProfileSyncerService {
       where: { source: ProfileSource.LINKEDIN },
     });
 
-    const profile = existing || this.profileRepo.create({ source: ProfileSource.LINKEDIN });
+    const profile =
+      existing || this.profileRepo.create({ source: ProfileSource.LINKEDIN });
     Object.assign(profile, { ...data, syncedAt: new Date() });
 
     return await this.profileRepo.save(profile);
@@ -116,7 +130,8 @@ export class ProfileSyncerService {
     const parts: string[] = [];
 
     if (linkedin) {
-      if (linkedin.summary) parts.push(`PROFESSIONAL SUMMARY:\n${linkedin.summary}`);
+      if (linkedin.summary)
+        parts.push(`PROFESSIONAL SUMMARY:\n${linkedin.summary}`);
 
       if (linkedin.experience?.length) {
         parts.push(

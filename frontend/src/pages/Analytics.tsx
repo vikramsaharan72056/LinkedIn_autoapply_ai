@@ -123,8 +123,8 @@ export const AnalyticsPage: React.FC = () => {
       </div>
 
       {/* Weekly Applications Chart */}
-      <div className="card" style={{ marginBottom: '20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+      <div className="card" style={{ marginBottom: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
           <TrendingUp size={18} color="var(--brand-light)" />
           <div>
             <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>
@@ -176,8 +176,8 @@ export const AnalyticsPage: React.FC = () => {
       </div>
 
       {/* Platform Success Chart */}
-      <div className="card" style={{ marginBottom: '20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
+      <div className="card" style={{ marginBottom: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
           <BarChart2 size={18} color="var(--brand-light)" />
           <div>
             <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-primary)' }}>

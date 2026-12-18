@@ -1,0 +1,45 @@
+{
+  "port": 3010,
+  "coreUrl": "http://127.0.0.1:3000",
+  "logs": [
+    { "name": "build", "file": "logs/build.log", "kind": "build" },
+    { "name": "linkedin", "file": "logs/backend.log", "kind": "runtime" },
+    { "name": "hirist", "file": "logs/hirist.log", "kind": "runtime" }
+  ],
+  "autoFix": true,
+  "model": "sonnet",
+  "maxTurns": 40,
+  "claudeTimeoutMinutes": 12,
+  "gracePeriodSec": 90,
+  "recentEditSkipSec": 180,
+  "maxAttemptsPerSignature": 2,
+  "maxFixesPerHour": 6,
+  "recurrenceWindowMinutes": 30,
+  "speakOnFailure": true,
+  "ignore": [
+    "ECONNRESET",
+    "ECONNABORTED",
+    "EPIPE",
+    "ETIMEDOUT",
+    "socket hang up",
+    "NativeCommandError",
+    "Hirist worker not reachable",
+    "LinkedIn view is busy",
+    "Target page, context or browser has been closed",
+    "ECONNREFUSED 127.0.0.1:3002"
+  ],
+  "observeOnly": [
+    "TimeoutError",
+    "locator\\.",
+    "page\\.goto",
+    "Navigation",
+    "net::ERR_",
+    "waiting for locator",
+    "Protocol error",
+    "credit balance",
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "IMAP",
+    "imap"
+  ]
+}

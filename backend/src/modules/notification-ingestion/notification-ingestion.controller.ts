@@ -32,7 +32,9 @@ export class NotificationIngestionController {
 
     // Fire and forget — process async
     this.jobProcessingService.processJobUrl(payload.url).then((result) => {
-      this.logger.log(`Job processing result for ${payload.url}: ${JSON.stringify(result)}`);
+      this.logger.log(
+        `Job processing result for ${payload.url}: ${JSON.stringify(result)}`,
+      );
     });
 
     return { status: 'processing', url: payload.url };

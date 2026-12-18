@@ -18,7 +18,8 @@ export class JobFilterService {
     @InjectRepository(Job) private readonly jobRepo: Repository<Job>,
   ) {
     this.minSalaryLpa = this.configService.get<number>('MIN_SALARY_LPA', 10);
-    this.requireRemote = this.configService.get<string>('REQUIRE_REMOTE', 'true') === 'true';
+    this.requireRemote =
+      this.configService.get<string>('REQUIRE_REMOTE', 'true') === 'true';
     this.targetTechStack = (
       this.configService.get<string>('TARGET_TECH_STACK', '') || ''
     )
@@ -31,11 +32,16 @@ export class JobFilterService {
       .map((s) => s.trim().toLowerCase());
   }
 
-  async filterJob(job: Job): Promise<{ passed: boolean; result: FilterResult; reason: string }> {
+  async filterJob(
+    job: Job,
+  ): Promise<{ passed: boolean; result: FilterResult; reason: string }> {
     // Remote filter
     if (this.requireRemote && !job.isRemote) {
       const reason = 'Job does not appear to be remote';
-      await this.jobRepo.update(job.id, { filterResult: FilterResult.FAILED_REMOTE, filterReason: reason });
+      await this.jobRepo.update(job.id, {
+        filterResult: FilterResult.FAILED_REMOTE,
+        filterReason: reason,
+      });
       return { passed: false, result: FilterResult.FAILED_REMOTE, reason };
     }
 
@@ -67,7 +73,10 @@ export class JobFilterService {
 
     if (matchedTech.length === 0) {
       const reason = 'No matching tech stack found in job description';
-      await this.jobRepo.update(job.id, { filterResult: FilterResult.FAILED_TECH_STACK, filterReason: reason });
+      await this.jobRepo.update(job.id, {
+        filterResult: FilterResult.FAILED_TECH_STACK,
+        filterReason: reason,
+      });
       return { passed: false, result: FilterResult.FAILED_TECH_STACK, reason };
     }
 
@@ -83,14 +92,21 @@ export class JobFilterService {
       );
       if (!jdRoleMatch) {
         const reason = `Role "${job.title}" does not match target roles`;
-        await this.jobRepo.update(job.id, { filterResult: FilterResult.FAILED_ROLE, filterReason: reason });
+        await this.jobRepo.update(job.id, {
+          filterResult: FilterResult.FAILED_ROLE,
+          filterReason: reason,
+        });
         return { passed: false, result: FilterResult.FAILED_ROLE, reason };
       }
     }
 
     await this.jobRepo.update(job.id, { filterResult: FilterResult.PASSED });
     this.logger.log(`✅ Job passed filters: ${job.title} at ${job.company}`);
-    return { passed: true, result: FilterResult.PASSED, reason: `Matched tech: ${matchedTech.join(', ')}` };
+    return {
+      passed: true,
+      result: FilterResult.PASSED,
+      reason: `Matched tech: ${matchedTech.join(', ')}`,
+    };
   }
 
   parseSalaryLpa(salaryStr: string): number | null {
@@ -98,7 +114,9 @@ export class JobFilterService {
     const lower = salaryStr.toLowerCase().replace(/,/g, '');
 
     // Examples: "₹10-15 LPA", "10L-15L", "10 lakhs", "800K INR", "₹12,00,000"
-    const lpaMatch = lower.match(/(\d+(?:\.\d+)?)\s*(?:to|-)\s*(\d+(?:\.\d+)?)\s*lpa/);
+    const lpaMatch = lower.match(
+      /(\d+(?:\.\d+)?)\s*(?:to|-)\s*(\d+(?:\.\d+)?)\s*lpa/,
+    );
     if (lpaMatch) return parseFloat(lpaMatch[1]); // Use lower bound
 
     const singleLpa = lower.match(/(\d+(?:\.\d+)?)\s*lpa/);

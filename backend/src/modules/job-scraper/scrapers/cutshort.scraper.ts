@@ -35,7 +35,9 @@ export class CutshortScraper extends BaseScraper {
       .then((t) => t?.trim() ?? '');
 
     const jdText = await page
-      .locator('[class*="job-description"], [class*="jobDescription"], [class*="description-text"]')
+      .locator(
+        '[class*="job-description"], [class*="jobDescription"], [class*="description-text"]',
+      )
       .first()
       .textContent()
       .catch(() => '')
@@ -43,7 +45,9 @@ export class CutshortScraper extends BaseScraper {
 
     // Cutshort often lists skills as tags — include them for better tech stack extraction
     const skillTags = await page
-      .locator('[class*="skill-tag"], [class*="skillTag"], [class*="skill-chip"]')
+      .locator(
+        '[class*="skill-tag"], [class*="skillTag"], [class*="skill-chip"]',
+      )
       .allTextContents()
       .catch(() => [] as string[]);
 

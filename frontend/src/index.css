@@ -42,7 +42,7 @@
   --status-pending: #6366f1;
 
   /* Spacing */
-  --sidebar-width: 260px;
+  --sidebar-width: 190px;
   --header-height: 64px;
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -102,14 +102,15 @@ body {
 
 .main-content {
   flex: 1;
-  margin-left: var(--sidebar-width);
+  margin-left: calc(var(--sidebar-width) / 0.9);
+  zoom: 0.9;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
 
 .page-wrapper {
-  padding: 32px;
+  padding: 16px 20px;
   flex: 1;
 }
 
@@ -131,12 +132,12 @@ body {
 }
 
 .sidebar-logo {
-  padding: 24px 20px;
+  padding: 14px 14px;
   border-bottom: 1px solid var(--border);
 }
 
 .sidebar-logo h1 {
-  font-size: 20px;
+  font-size: 17px;
   font-weight: 800;
   background: linear-gradient(135deg, var(--brand-light), var(--accent-purple));
   -webkit-background-clip: text;
@@ -174,12 +175,12 @@ body {
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   transition: var(--transition);
   cursor: pointer;
@@ -256,18 +257,34 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 28px;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  margin-bottom: 14px;
+}
+
+/* The title keeps a readable width; a long toolbar wraps onto its own line below instead of squeezing it. */
+.page-header > div:first-child {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.page-header .page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 1 auto;
 }
 
 .page-title {
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: -0.5px;
 }
 
 .page-subtitle {
-  font-size: 14px;
+  font-size: 12px;
   color: var(--text-secondary);
   margin-top: 2px;
 }
@@ -278,8 +295,8 @@ body {
 .card {
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 24px;
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
   transition: var(--transition);
 }
 
@@ -895,3 +912,39 @@ textarea.form-input {
 .stagger-children > *:nth-child(3) { animation-delay: 0.15s; }
 .stagger-children > *:nth-child(4) { animation-delay: 0.2s; }
 .stagger-children > *:nth-child(5) { animation-delay: 0.25s; }
+
+/* ================================
+   TOP NAV (platform switch)
+================================ */
+.topnav {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 20px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.topnav-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.topnav-tab:hover { color: var(--text-primary); }
+.topnav-tab.active {
+  background: var(--brand-light);
+  border-color: var(--brand-light);
+  color: #0b1020;
+}
+.topnav-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.topnav-hint { margin-left: auto; font-size: 11px; color: var(--text-muted); }

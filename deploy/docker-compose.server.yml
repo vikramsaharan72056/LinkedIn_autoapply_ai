@@ -1,0 +1,35 @@
+# AutoApply database on the Ubuntu server. AutoTube already uses 5432 and 6379, so these sit on 5433 / 6381,
+# and both are bound to 127.0.0.1: only the backend on the same machine can reach them.
+#   docker compose -f deploy/docker-compose.server.yml --env-file deploy/.env.db up -d
+name: autoapply
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: autoapply-postgres
+    environment:
+      POSTGRES_DB: autoapply
+      POSTGRES_USER: autoapply
+      POSTGRES_PASSWORD: ${AUTOAPPLY_DB_PASSWORD:?set AUTOAPPLY_DB_PASSWORD in deploy/.env.db}
+    ports:
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - autoapply_pg:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U autoapply']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: autoapply-redis
+    ports:
+      - '127.0.0.1:6381:6379'
+    volumes:
+      - autoapply_redis:/data
+    restart: unless-stopped
+
+volumes:
+  autoapply_pg:
+  autoapply_redis:
