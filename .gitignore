@@ -1,5 +1,6 @@
-# Environment variables
+# Environment variables (backend/.env named for the CI check)
 .env
+backend/.env
 .env.local
 
 # Python
@@ -47,7 +48,7 @@ backend/generated/apk/
 backend/data/push-devices.json
 
 # ai-job-search framework (vendored clone with its own git history; personal profile lives only here)
-jobsearch/
+/jobsearch/
 
 # Doctor incidents and file backups
 doctor/data/

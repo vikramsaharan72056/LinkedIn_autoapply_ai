@@ -23,6 +23,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
+      # The resume check falls back to poppler's pdftotext (installed on the owner's machines) when pdf-parse cannot read a PDF.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
       - run: npx tsc -p tsconfig.build.json --noEmit
       - run: npx jest --ci --forceExit
 
