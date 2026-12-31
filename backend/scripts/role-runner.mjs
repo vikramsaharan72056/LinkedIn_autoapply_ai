@@ -9,6 +9,11 @@
  *
  * Options: --role all|linkedin|hirist  --port N  --watch a,b,c (dist-relative files or folders)  --ignore a,b
  *          --env K=V,K2=V2 (extra environment for the child)  --delay ms (debounce, default 1200)
+ *          --max-defer-min N (longest a restart waits for the process to go idle, default 480)
+ *
+ * Safe deploys (owner 2026-12-30: "when you are running one thing and another thing is stopping, it's a problem"):
+ * a code change does not restart a process that is busy (GET /session/busy: a session or an application running).
+ * The restart waits, checked every 30 s, and happens as soon as the process is idle. backend/restart-now.flag forces it.
  */
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -26,6 +31,7 @@ const list = (s) => String(s || '').split(',').map((x) => x.trim().replace(/\\/g
 const watch = list(opt('watch', 'dist'));
 const ignore = list(opt('ignore', ''));
 const delay = parseInt(opt('delay', '1200'), 10) || 1200;
+const maxDeferMin = parseInt(opt('max-defer-min', '480'), 10) || 480;
 const extraEnv = {};
 for (const kv of list(opt('env', ''))) {
   const eq = kv.indexOf('=');
@@ -51,6 +57,47 @@ const hashOf = (f) => {
   }
 };
 const log = (m) => console.log(`[${role}] ${new Date().toLocaleTimeString()} ${m}`);
+const forceFlag = path.join(root, 'restart-now.flag');
+
+/** What a restart would interrupt now (null = idle, or the process cannot say). */
+async function busyNow() {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/session/busy`, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.busy ? (j.reasons || []).join(', ') || 'busy' : null;
+  } catch {
+    return null;
+  }
+}
+
+let deferredSince = 0;
+let deferredReason = '';
+async function requestRestart(reason) {
+  if (!child) return start();
+  const forced = fs.existsSync(forceFlag);
+  const overdue = deferredSince && Date.now() - deferredSince > maxDeferMin * 60_000;
+  const busy = forced || overdue ? null : await busyNow();
+  if (busy) {
+    if (!deferredSince) {
+      deferredSince = Date.now();
+      log(`new code is ready (${reason}); holding the restart while ${busy}. It restarts as soon as that finishes.`);
+    }
+    deferredReason = reason;
+    return;
+  }
+  if (forced) {
+    fs.rmSync(forceFlag, { force: true });
+    log('restart-now.flag found: restarting now');
+  } else if (overdue) log(`restart held for ${maxDeferMin} min; restarting anyway`);
+  else if (deferredSince) log('process is idle now: restarting with the new code');
+  deferredSince = 0;
+  deferredReason = '';
+  restart(reason);
+}
+setInterval(() => {
+  if (deferredReason || fs.existsSync(forceFlag)) requestRestart(deferredReason || 'restart-now.flag');
+}, 30_000);
 
 const hashes = new Map();
 let child = null;
@@ -171,7 +218,8 @@ function onChange(file) {
   // Either real new content, or the process is down (crash, or it was spawned while dist/ was being rebuilt):
   // a fresh file is the signal to (re)start it.
   clearTimeout(timer);
-  timer = setTimeout(() => (child ? restart(rel(file)) : start()), delay);
+  // timer = setTimeout(() => (child ? restart(rel(file)) : start()), delay);
+  timer = setTimeout(() => (child ? requestRestart(rel(file)) : start()), delay);
 }
 
 /** Wait until dist/main.js exists and the build has been quiet for a moment (the watcher clears dist/ first). */
