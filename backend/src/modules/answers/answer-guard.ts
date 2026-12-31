@@ -43,6 +43,17 @@ export function isLongForm(f: GuardField): boolean {
   if (/\b(how many|how much|years?|months?|number of|in days|rate your|how do you rate|on a scale|out of (5|10)|percentage|[ec]?ctc|salary|lpa|lakhs?|lacs?)\b/i.test(l)) return false;
   // "What is your overall fulltime experience as a ...?" asks for a duration (2026-11-13: "4-5 years" was rejected).
   if (/\b(overall|total|relevant)\s+(full[- ]?time\s+|professional\s+|work\s+)?experience\b/i.test(l) && !/\b(describe|explain|tell us)\b/i.test(l)) return false;
+  // 2026-12-29 RockstarDevelopers: German count / amount / date questions ("Wie viele Jahre...", "In wie vielen
+  // Projekten...", "Gehaltserwartung in EUR", "frühestmögliches Startdatum") take a number or a date; "5" was rejected
+  // as "needs sentences", so the question went to the owner and talk near the phone ended up in the form.
+  if (/(^|\s)(wie viele|in wie vielen|wie viel|anzahl|jahre|monate|gehalt\S*|gehaltserwartung|startdatum|eintrittsdatum|kündigungsfrist|wann)(\s|$|[?.,])/i.test(l)) return false;
+  if (f.type === 'number' || f.type === 'date') return false;
+  // 2026-12-28: VRINDA put "CURRENT LOCATION" in a textarea and "Gurugram" was rejected as too short; a short label
+  // naming a short-answer field stays short even in a textarea.
+  if (/\b(link|url|website|portfolio|github|email|phone|city|location|address|linkedin|facebook|twitter|qualification|degree)\b/i.test(l) && l.length < 40) return false;
+  // 2026-12-31 PDI Technologies: "What is your notice period?" in a textarea; "Immediately available" was rejected as
+  // too short and the owner was asked on his phone. Notice, pay and location answers are short in any field type.
+  if (isNoticeQuestion(l) || isPayQuestion(l) || isLocationQuestion(l)) return false;
   if (f.type === 'textarea') return true;
   if (/\b(link|url|website|portfolio|github|profile url|email|phone|number|years?|days|ctc|salary|pay|notice|city|location)\b/i.test(l) && l.length < 90) return false;
   return (
@@ -55,7 +66,9 @@ export function isLongForm(f: GuardField): boolean {
 export const asksEmail = (l: string) => /\byour e-?mail\b|\be-?mail (address|id)\b/i.test(l) || (/\be-?mail\b/i.test(l) && l.trim().length < 40);
 export const asksUrl = (l: string) => /\b(link|links|url|website|portfolio|github|gitlab|linkedin|profile|demo|where can we see|share (your )?work)\b/i.test(l);
 export const asksPhone = (l: string) => /\b(phone|mobile|contact number|whatsapp)\b/i.test(l);
-export const isPayQuestion = (l: string) => /\b([ec]?ctc|salary|compensation|pay|package|remuneration|expected (annual )?(income|earnings)|expected gross( fixed)?|gross fixed|rate)\b/i.test(l);
+// 2026-12-29: German pay questions too ("Was ist Deine jährliche Gehaltserwartung in EUR?" got "20").
+// export const isPayQuestion = (l: string) => /\b([ec]?ctc|salary|compensation|pay|package|remuneration|expected (annual )?(income|earnings)|expected gross( fixed)?|gross fixed|rate)\b/i.test(l);
+export const isPayQuestion = (l: string) => /\b([ec]?ctc|salary|compensation|pay|package|remuneration|expected (annual )?(income|earnings)|expected gross( fixed)?|gross fixed|rate)\b/i.test(l) || /gehalt|vergütung|verdienst/i.test(l);
 export const isNoticeQuestion = (l: string) =>
   /\bnotice\b|how soon\b.*\b(join|start)|earliest (possible )?(start|joining) date|when can you (join|start)|available to (join|start)|joining (date|time)|immediate joiner|start date/i.test(l);
 /** Wider than the old LOCATION_Q: "Location (City, Country)", "City", "Current city *". */
@@ -66,6 +79,9 @@ export const isLocationQuestion = (l: string) => /^\s*(current\s+)?(location|cit
 export function isGradeQuestion(label: string): boolean {
   const l = (label || '').toLowerCase();
   if (/\b(c?gpa|cpi|sgpa)\b/.test(l)) return true;
+  // 2026-12-31 setlmint.com: the local model had stored "85" for "Please share your CET Percentile". Entrance-exam
+  // scores, percentiles and ranks are not in the master either (owner: never took JEE Main or Advanced).
+  if (/\b(jee|cet|mht[- ]?cet|gate|neet|cat|gre|gmat|sat|toefl|ielts|cuet|bitsat|entrance (exam|test))\b/.test(l) && /\b(score|percentile|percentage|rank|marks|result|band)\b/.test(l)) return true;
   return /\b(percentage|percent|marks|score|grade)\b/.test(l) && /\b(graduation|graduate|degree|bachelor'?s?|college|university|b\.?tech|b\.?e|12th|10th|hsc|ssc|class (x|xii|10|12)|board|academic)\b/.test(l);
 }
 
@@ -172,4 +188,24 @@ export function isOverallExperienceQuestion(label: string): boolean {
   // "experience ... in Engineering / Software Development / IT"
   if (/\bexperience (do you have |you have )?in (software( development| engineering)?|engineering|it|the industry|total)\b/.test(l)) return true;
   return /\btotal (years|yrs)\b/.test(l);
+}
+
+/**
+ * Owner incident 2026-12-31: "Are you currently employed at Keurig Dr Pepper / JDE Peet's or any of their affiliates?"
+ * was answered Yes (also DAZN 2026-11-10, submitted, and Nielsen 2026-12-27) because a generic "currently employed"
+ * rule fired. A question about working for the HIRING company (named, "the company", "us", affiliates, an entity)
+ * is No unless that company is one of the owner's own employers (callers check the master work history).
+ */
+export function isHiringCompanyEmploymentQuestion(label: string, company?: string): boolean {
+  const l = (label || '').toLowerCase().replace(/[\u2018\u2019`]/g, "'").replace(/\s+/g, ' ');
+  if (!/\b(employed|employee|employment|working (for|at|with)|work(ed)? (for|at|with)|been (with|at)|contractor|temporary associate)\b/.test(l)) return false;
+  // A yes/no about the candidate's own status, not "why do you want to work with us" or "does that work for you".
+  if (!/\b(are|were|have|has|did) you\b|\bever\b|\bcurrently\b|\bpreviously\b/.test(l)) return false;
+  if (/\b(why|what|how|describe|tell us|explain|want to|would like to|excited|interested|willing)\b/.test(l)) return false;
+  // Relatives, friends and referrals are a different question.
+  if (/\b(relative|family|friend|spouse|related to|know anyone|anyone you know|referr)/.test(l)) return false;
+  const marker = /\b(this company|the company|our company|this organi[sz]ation|for us|with us|at us|by us|affiliates?|subsidiar(y|ies)|entity|entities|group companies)\b/.test(l);
+  const co = (company || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !/^(inc|ltd|llc|pvt|private|limited|the|and|group|india|technologies|technology|solutions|services|company|corp|corporation)$/.test(w));
+  const named = co.length > 0 && co.some((w) => new RegExp(`\\b${w}\\b`).test(l.replace(/[^a-z0-9 ]/g, ' ')));
+  return marker || named;
 }
