@@ -76,3 +76,10 @@ test_playwright_session/
 # Personal answers for the Python assist script
 files/answer_bank.yaml
 files/jobs.db
+
+# Claude Code personal settings (hooks for the phone relay)
+.claude/settings.local.json
+backend/restart-now.flag
+
+# Personal settings (email, phone, pay, API token): the repo is public. backend/settings.example.json is the template.
+backend/settings.json
