@@ -60,5 +60,18 @@
     "eslint": "^10.12.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "typescript": "^6.0.3"
+  },
+  "expo": {
+    "autolinking": {
+      "exclude": [
+        "expo-notifications",
+        "expo-dev-client",
+        "expo-image",
+        "expo-linear-gradient",
+        "expo-web-browser",
+        "expo-linking",
+        "expo-splash-screen"
+      ]
+    }
   }
 }

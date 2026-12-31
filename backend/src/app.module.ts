@@ -44,6 +44,8 @@ import { WhatsAppModule } from './modules/whatsapp/whatsapp.module';
 import { ExternalApplyModule } from './modules/external-apply/external-apply.module';
 import { ResponsesModule } from './modules/responses/responses.module';
 import { ContractsModule } from './modules/contracts/contracts.module';
+import { ScreenshotApplyModule } from './modules/screenshot-apply/screenshot-apply.module';
+import { PhoneRelayModule } from './modules/phone-relay/phone-relay.module';
 import { APP_ROLE } from './common/role';
 
 /** Everything, in one process (role "all") or in the LinkedIn/core process (role "linkedin", minus Hirist). */
@@ -81,6 +83,8 @@ const FEATURE_MODULES = [
   ExternalApplyModule,
   ResponsesModule,
   ContractsModule,
+  ScreenshotApplyModule,
+  PhoneRelayModule,
 ];
 
 /** The Hirist worker (role "hirist"): its own Chrome, scan and apply engines, and only the shared pieces they need. */

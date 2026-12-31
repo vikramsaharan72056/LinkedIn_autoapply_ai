@@ -12,6 +12,7 @@ param(
   [switch]$SkipPrebuild,
   [ValidateSet('release', 'debug')] [string]$Variant = 'release',
   [switch]$NoInstall,
+  [string]$Abis = 'arm64-v8a',   # light mode: phones only; add ,x86_64 for the emulator
   [string]$Toolchain = "$env:USERPROFILE\android-toolchain"
 )
 
@@ -55,10 +56,17 @@ $g = [System.IO.File]::ReadAllText($appGradle).TrimStart([char]0xFEFF)
 if ($g -notmatch 'buildStagingDirectory') {
   $g = $g -replace "android \{`n", "android {`n    externalNativeBuild { cmake { buildStagingDirectory 'C:/aab/cxx' } }`n"
 }
+# Every build gets a higher versionCode (minutes since 2026-01-01 UTC) so the phone's hourly update check
+# (AppUpdater, owner request 2026-12-28) sees it as newer; version.json next to the APK tells the phone.
+$versionCode = [int][math]::Floor(([DateTime]::UtcNow - [DateTime]::new(2026, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).TotalMinutes)
+$versionName = (Get-Date -Format 'yyyy.MM.dd.HHmm')
+$g = $g -replace '(?m)^(\s*)versionCode\s+\d+', "`${1}versionCode $versionCode"
+$g = $g -replace '(?m)^(\s*)versionName\s+"[^"]*"', "`${1}versionName `"$versionName`""
 [System.IO.File]::WriteAllText($appGradle, $g, $noBom)
+Write-Host "[version] $versionName (code $versionCode)"
 $gp = "$root\android\gradle.properties"
 $t = [System.IO.File]::ReadAllText($gp).TrimStart([char]0xFEFF)
-if ($t -match '(?m)^reactNativeArchitectures=') { $t = $t -replace '(?m)^reactNativeArchitectures=.*$', 'reactNativeArchitectures=arm64-v8a,x86_64' } else { $t += "`nreactNativeArchitectures=arm64-v8a,x86_64`n" }
+if ($t -match '(?m)^reactNativeArchitectures=') { $t = $t -replace '(?m)^reactNativeArchitectures=.*$', "reactNativeArchitectures=$Abis" } else { $t += "`nreactNativeArchitectures=$Abis`n" }
 [System.IO.File]::WriteAllText($gp, $t, $noBom)
 
 # Copy the project (node_modules included, build outputs excluded) to the short directory. Plain copy, no deletes.
@@ -87,6 +95,10 @@ $name = if ($Variant -eq 'debug') { 'autoapply-dev.apk' } else { 'autoapply.apk'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 Copy-Item $apk "$dest\$name" -Force
 $size = [math]::Round((Get-Item "$dest\$name").Length / 1MB, 1)
+if ($Variant -eq 'release') {
+  $json = @{ versionCode = $versionCode; versionName = $versionName; file = $name; size = (Get-Item "$dest\$name").Length; builtAt = (Get-Date).ToString('o') } | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText("$dest\version.json", $json, $noBom)
+}
 Write-Host "[done] $dest\$name ($size MB)"
 
 # Install over adb when a phone or emulator is attached (USB debugging, wireless debugging or the emulator).

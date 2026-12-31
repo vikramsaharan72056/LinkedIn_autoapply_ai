@@ -13,7 +13,10 @@
         "backgroundColor": "#6366f1"
       },
       "package": "com.autoapply.ai",
-      "permissions": ["POST_NOTIFICATIONS", "VIBRATE", "INTERNET"]
+      "permissions": [
+        "POST_NOTIFICATIONS",
+        "INTERNET"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -21,11 +24,16 @@
       "favicon": "./assets/icon.png"
     },
     "plugins": [
-      ["expo-splash-screen", { "image": "./assets/splash.png", "resizeMode": "contain", "backgroundColor": "#0a0e1a" }],
-      ["expo-notifications", { "color": "#6366f1", "sounds": ["./assets/alarm.wav"] }],
       "expo-secure-store",
-      "expo-web-browser",
-      ["expo-build-properties", { "android": { "usesCleartextTraffic": true, "useLegacyPackaging": true } }]
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true,
+            "useLegacyPackaging": true
+          }
+        }
+      ]
     ]
   }
 }

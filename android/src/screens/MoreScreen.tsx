@@ -9,6 +9,7 @@ import { keys } from '../lib/query';
 import { live } from '../lib/socket';
 import type { MoreStackParams } from '../navigation/AppNavigator';
 import { Card, Muted, PageTitle, Screen } from '../ui';
+import { ScreenshotWatcherCard } from '../components/ScreenshotWatcherCard';
 import { colors, font, spacing } from '../theme';
 
 const items: { key: keyof MoreStackParams; label: string; hint: string; icon: React.ReactNode }[] = [
@@ -39,6 +40,7 @@ export const MoreScreen: React.FC = () => {
           {browser.data ? (browser.data.connected ? `LinkedIn ${browser.data.kind === 'linkedin-app' ? 'app' : 'browser'} reachable${browser.data.loggedIn === false ? ', not logged in' : ''}` : `LinkedIn view unreachable${browser.data.error ? `: ${browser.data.error}` : ''}`) : browser.isError ? 'Backend not reachable. Check Connection.' : 'Checking the LinkedIn view...'}
         </Muted>
       </Card>
+      <ScreenshotWatcherCard />
       <Card style={{ padding: 0 }}>
         {items.map((it, i) => (
           <Pressable key={it.key} onPress={() => nav.navigate(it.key as any)} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 12, padding: spacing.md, backgroundColor: pressed ? colors.bgCardHover : 'transparent', borderTopWidth: i ? 1 : 0, borderTopColor: colors.border })}>
