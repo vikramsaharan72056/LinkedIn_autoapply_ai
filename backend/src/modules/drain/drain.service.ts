@@ -309,6 +309,12 @@ export class DrainService implements OnModuleInit {
       } else if (this.autopilot.isRunning) {
         l.message = `Autopilot cycle in progress; ${c.ready} ready to apply`;
         delay = 15_000;
+      } else if (this.autopilot.sessionActive) {
+        // 2026-12-28: a drain cycle during a session held the LinkedIn view for Easy Apply, so the session's
+        // notifications/feed/hiring/search steps all failed "view is busy" (32 new jobs instead of ~150).
+        // The session runs the autopilot itself after its scans; wait for it.
+        l.message = `A session is running and applies after its scans; ${c.ready} ready`;
+        delay = 30_000;
       } else {
         l.message = `Applying: ${c.ready} ready`;
         try {
@@ -359,6 +365,8 @@ export class DrainService implements OnModuleInit {
     const hasDetails = (j.jdText || '').length > 50;
     if (!hasDetails) return 'stub'; // no details captured yet: neither droppable nor assessable
     if (!j.isEasyApply) return 'no Easy Apply (external application)';
+    // Owner rule 2026-12-28: a job the owner shared himself is never judged (only the facts above can stop it).
+    if (j.ownerShared) return null;
     if ((j as any).guardRisk === 'high') return 'posting guard: high risk';
     if ((j.preScore ?? 0) < minPre) return `pre-score ${j.preScore ?? 0} below the assess floor ${minPre}`;
     return null;
@@ -388,8 +396,8 @@ export class DrainService implements OnModuleInit {
       if (j.isClosed) reason = 'closed';
       else if (j.alreadyApplied) reason = 'already applied on the site';
       else if (!j.isEasyApply) reason = 'no Easy Apply (external application)';
-      else if ((j.assessmentScore ?? 0) < a.minScoreToApply) reason = `assessed ${j.assessmentScore ?? 0}, below the apply floor ${a.minScoreToApply}`;
-      else if (a.requireVerdictApply && j.assessmentVerdict !== 'apply') reason = `verdict "${j.assessmentVerdict}"`;
+      else if (!j.ownerShared && (j.assessmentScore ?? 0) < a.minScoreToApply) reason = `assessed ${j.assessmentScore ?? 0}, below the apply floor ${a.minScoreToApply}`;
+      else if (!j.ownerShared && a.requireVerdictApply && j.assessmentVerdict !== 'apply') reason = `verdict "${j.assessmentVerdict}"`;
       if (reason) drops.push({ job: j, app, reason });
     }
     return { drops, queue };

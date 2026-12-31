@@ -7,6 +7,7 @@ import makeWASocket, {
   DisconnectReason,
   WAMessage,
   WAMessageKey,
+  downloadMediaMessage,
   extractMessageContent,
   fetchLatestBaileysVersion,
   isJidGroup,
@@ -38,6 +39,14 @@ export interface WhatsAppMessage {
   /** Hiring phrases found in the text (same rules as the LinkedIn feed reader). */
   hiring: string[];
   links: string[];
+}
+
+/** A job the owner shared to his own "Message yourself" chat (owner rule 2026-12-28): a screenshot and/or a job link. */
+export interface SelfShare {
+  id: string;
+  at: number;
+  text: string;
+  image: Buffer | null;
 }
 
 const MAX_PER_CHAT = 1000;
@@ -102,6 +111,7 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
   private historyRounds: Record<string, number> = {};
   private historyAskedAt: Record<string, number> = {};
   private listeners: ((msgs: WhatsAppMessage[]) => void)[] = [];
+  private selfListeners: ((s: SelfShare) => void)[] = [];
 
   constructor(private readonly eventsGateway: EventsGateway) {}
 
@@ -193,6 +203,7 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
     sock.ev.on('messages.upsert', ({ messages }) => {
       const fresh: WhatsAppMessage[] = [];
       for (const m of messages) {
+        this.checkSelfShare(m).catch((e) => this.logger.warn(`WhatsApp self-share: ${e.message}`));
         const got = this.ingest(m);
         if (got) fresh.push(got);
       }
@@ -252,6 +263,11 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
     this.writeJson(this.configPath, { selected: Array.from(this.selected) });
     this.scheduleSave();
     return { jid, selected: on, stored: (this.messages[jid] || []).length };
+  }
+
+  /** Called with every screenshot or job link the owner sends to his own chat (live only, never history). */
+  onSelfShare(fn: (s: SelfShare) => void) {
+    this.selfListeners.push(fn);
   }
 
   /** Called with every message newly stored for a selected chat (live, history, or kept from the buffer). */
@@ -422,6 +438,44 @@ export class WhatsAppService implements OnModuleInit, OnModuleDestroy {
       .fetchMessageHistory(HISTORY_PAGE, anchor.key, anchor.at * 1000)
       .then(() => this.logger.log(`WhatsApp: asked the phone for ${HISTORY_PAGE} older messages of ${this.chatName(jid)} (round ${rounds + 1})`))
       .catch((e) => this.logger.warn(`WhatsApp history request for ${this.chatName(jid)}: ${e.message}`));
+  }
+
+  /** The owner's own "Message yourself" chat: addressed by his phone-number jid or his LID. */
+  private isSelfChat(m: WAMessage): boolean {
+    if (!m.key?.fromMe) return false;
+    const ids = [m.key.remoteJid, (m.key as any).remoteJidAlt].filter(Boolean).map((j) => jidNormalizedUser(j as string));
+    const lid = (this.sock?.user as any)?.lid;
+    const mine = [this.me, lid ? jidNormalizedUser(lid) : null].filter(Boolean) as string[];
+    return ids.some((i) => mine.includes(i));
+  }
+
+  /**
+   * Owner rule 2026-12-28: a screenshot (or a job link) the owner sends to himself is a job to apply to. Only fresh
+   * messages count (sent in the last 3 hours, so a share made while the PC was off or the backend was restarting is
+   * still picked up); the screenshot-apply store remembers message ids, so a reconnect never applies one twice.
+   */
+  private async checkSelfShare(m: WAMessage) {
+    if (!this.selfListeners.length || !this.isSelfChat(m)) return;
+    const at = this.seconds(m.messageTimestamp);
+    if (Date.now() / 1000 - at > 3 * 3600) return;
+    const c: any = extractMessageContent(m.message);
+    if (!c) return;
+    const text = String(c.conversation || c.extendedTextMessage?.text || c.imageMessage?.caption || '');
+    let image: Buffer | null = null;
+    if (c.imageMessage) {
+      image = (await downloadMediaMessage(m, 'buffer', {}, { logger: quietLogger(this.logger), reuploadRequest: this.sock!.updateMediaMessage })) as Buffer;
+    }
+    // Plain notes to self are left alone: only images, or text carrying a job link.
+    if (!image && !/linkedin\.com\/(comm\/)?jobs\/|currentJobId=\d/i.test(text)) return;
+    const share: SelfShare = { id: m.key.id || `self-${at}`, at, text, image };
+    this.logger.log(`WhatsApp: owner shared a job ${image ? `screenshot (${Math.round(image.length / 1024)} KB)` : 'link'}`);
+    for (const fn of this.selfListeners) {
+      try {
+        fn(share);
+      } catch (e: any) {
+        this.logger.warn(`WhatsApp self-share listener: ${e.message}`);
+      }
+    }
   }
 
   /** Readable text of a message, a short label for media without a caption, or null for protocol/reaction noise. */

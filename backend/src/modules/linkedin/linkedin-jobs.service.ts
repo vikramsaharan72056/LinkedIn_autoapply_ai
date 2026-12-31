@@ -621,6 +621,43 @@ export class LinkedInJobsService {
     }
   }
 
+  /**
+   * Read the result cards of a LinkedIn job search (title, company, location, id) without opening any of them.
+   * The caller holds the view lock. Used by the screenshot-apply flow to find a job the owner shared.
+   */
+  async searchCards(url: string, max = 40): Promise<ScannedCard[]> {
+    const page = await this.browserService.getOrOpenLinkedInPage(url);
+    await page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+    await sleep(5000);
+    if (!(await this.browserService.isLoggedIn(page))) throw new Error('LinkedIn is not logged in in the AutoApply Chrome');
+    await this.loadAllCards(page);
+    const cards = await this.cardLocator(page);
+    const total = Math.min(await cards.count(), max);
+    const out: ScannedCard[] = [];
+    for (let i = 0; i < total; i++) {
+      const meta = await this.readCard(cards.nth(i)).catch(() => null);
+      if (meta?.linkedinJobId) out.push(meta);
+    }
+    return out;
+  }
+
+  /** Open a job's own page and save it (title, description, Easy Apply, closed, already applied). Caller holds the lock. */
+  async captureById(id: string): Promise<Job> {
+    const page = await this.browserService.getOrOpenLinkedInPage();
+    let lastErr: any = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await LinkedInJobsService.gotoJob(page, LinkedInJobsService.canonicalUrl(id), id);
+      await jitter(1500, 2500);
+      try {
+        return await this.captureActiveJob();
+      } catch (err: any) {
+        lastErr = err;
+        await sleep(2500);
+      }
+    }
+    throw lastErr || new Error('capture failed');
+  }
+
   /** Navigate the LinkedIn tab to a job so the apply engine can work on it. */
   async openJob(job: Job): Promise<Page> {
     const page = await this.browserService.getOrOpenLinkedInPage();
