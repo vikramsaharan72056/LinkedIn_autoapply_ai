@@ -8,6 +8,10 @@ import { ContractLead } from '../../database/entities/contract-lead.entity';
 import { HiristJudgeService } from '../hirist-judge/hirist-judge.service';
 import { ExternalApplyService } from '../external-apply/external-apply.service';
 import { fromHimalayas, fromHnComment, himalayasEligible, himalayasFullTime, HimalayasJob, isFullTime, isOurRoleTitle, LeadDraft, minYears, parseLiveLeads } from './contract-sources';
+import { fromArbeitnow, fromJobicy, fromRemoteOk, fromRemotive } from './remote-boards';
+import { chromium } from 'playwright';
+import { fromWaas, waasKeep } from './waas-source';
+import { WELLFOUND_INDIA_TAG, WELLFOUND_ROLE_TAGS, fromWellfound, wellfoundDetailFromHtml, wellfoundKeep, wellfoundListings } from './wellfound-source';
 import { targetSignals } from '../local-judge/target-signals';
 import { fromXing, SitemapEntry, xingCandidates, xingPosting } from './xing-source';
 
@@ -20,6 +24,20 @@ export interface ContractsSettings {
   fullTimeQueries: string[];
   /** Full-time postings older than this are not added. */
   fullTimeMaxDays: number;
+  /** Remotive, RemoteOK, Jobicy (remote, open to India) and Arbeitnow (Germany, visa sponsorship stated) each hunt. */
+  remoteBoards: boolean;
+  /** Wellfound, read in the AutoApply Chrome where the owner is logged in (2026-12-29). */
+  wellfound: boolean;
+  /** Result pages per Wellfound search (10 companies a page) and job pages opened for details per run. */
+  wellfoundMaxPages: number;
+  wellfoundMaxDetails: number;
+  /** Wellfound postings older than this are not added (it reposts often). */
+  wellfoundMaxDays: number;
+  /** Y Combinator's Work at a Startup, read in the AutoApply Chrome (owner logged in, 2026-12-29). */
+  waas: boolean;
+  /** Index pages of 100 engineering jobs read per run, and the age limit. */
+  waasMaxPages: number;
+  waasMaxDays: number;
   /** Read the latest Hacker News "Who is hiring?" thread for contract / freelance comments. */
   hackerNews: boolean;
   /** Read XING's job sitemaps once a day for fully remote English roles open beyond Europe. */
@@ -43,6 +61,14 @@ const DEFAULTS: ContractsSettings = {
   himalayasFullTime: true,
   fullTimeQueries: ['ai engineer', 'llm engineer', 'generative ai', 'full stack engineer', 'founding engineer', 'product engineer', 'python developer', 'node.js', 'react'],
   fullTimeMaxDays: 14,
+  remoteBoards: true,
+  wellfound: true,
+  wellfoundMaxPages: 8,
+  wellfoundMaxDetails: 40,
+  wellfoundMaxDays: 30,
+  waas: true,
+  waasMaxPages: 10,
+  waasMaxDays: 60,
   hackerNews: true,
   xing: true,
   xingMaxPages: 250,
@@ -276,6 +302,192 @@ export class ContractsService implements OnModuleInit {
     return { seen, ...r };
   }
 
+  /** International feeds (owner request 2026-12-28). One failing feed never stops the others; each reports its own count. */
+  async huntRemoteBoards(): Promise<{ seen: number; added: number; inScope: number; perSource: string }> {
+    const maxDays = this.settings().fullTimeMaxDays;
+    const per: Record<string, { seen: number; kept: number; error?: string }> = {};
+    const drafts = new Map<string, LeadDraft>();
+    const take = (src: string, items: any[], conv: (j: any, d: number) => LeadDraft | null) => {
+      per[src] = per[src] || { seen: 0, kept: 0 };
+      for (const j of items) {
+        per[src].seen++;
+        const d = conv(j, maxDays);
+        if (d && !drafts.has(d.externalId)) {
+          drafts.set(d.externalId, d);
+          per[src].kept++;
+        }
+      }
+    };
+    const run = async (src: string, fn: () => Promise<void>) => {
+      try {
+        await fn();
+      } catch (err: any) {
+        per[src] = { ...(per[src] || { seen: 0, kept: 0 }), error: String(err.message).slice(0, 80) };
+        this.logger.warn(`${src} feed: ${err.message}`);
+      }
+    };
+    await run('remotive', async () => {
+      for (const c of ['software-dev', 'ai-ml']) take('remotive', (await this.getJson(`https://remotive.com/api/remote-jobs?category=${c}`)).jobs || [], fromRemotive);
+    });
+    await run('remoteok', async () => {
+      const d = await this.getJson('https://remoteok.com/api');
+      take('remoteok', Array.isArray(d) ? d.slice(1) : [], fromRemoteOk);
+    });
+    await run('jobicy', async () => {
+      for (const geo of ['apac', 'asia', 'india', '']) {
+        const d = await this.getJson(`https://jobicy.com/api/v2/remote-jobs?count=100&industry=dev${geo ? `&geo=${geo}` : ''}`).catch(() => ({ jobs: [] }));
+        take('jobicy', d.jobs || [], fromJobicy);
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    });
+    await run('arbeitnow', async () => {
+      for (let page = 1; page <= 3; page++) {
+        const d = await this.getJson(`https://www.arbeitnow.com/api/job-board-api?page=${page}`);
+        take('arbeitnow', d.data || [], fromArbeitnow);
+        if (!d.links?.next) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    });
+    const r = await this.upsert([...drafts.values()]);
+    const seen = Object.values(per).reduce((a, x) => a + x.seen, 0);
+    const perSource = Object.entries(per).map(([k, v]) => `${k} ${v.kept}/${v.seen}${v.error ? ` (failed: ${v.error})` : ''}`).join(', ');
+    return { seen, ...r, perSource };
+  }
+
+  /**
+   * Wellfound: open /jobs in the AutoApply Chrome, take the page's own search request as a template, replay it with
+   * our filters (full-time, our five roles; remote worldwide, then India), keep listings open to India, then read each
+   * kept job's page for its description. The India search goes last, so the owner's Wellfound search ends on it.
+   */
+  async huntWellfound(): Promise<{ seen: number; added: number; inScope: number; note: string }> {
+    const s = this.settings();
+    const cdp = 'http://127.0.0.1:9222';
+    const up = await fetch(`${cdp}/json/version`, { signal: AbortSignal.timeout(4000) }).then((r) => r.ok).catch(() => false);
+    if (!up) return { seen: 0, added: 0, inScope: 0, note: 'AutoApply Chrome not running' };
+    const browser = await chromium.connectOverCDP(cdp, { timeout: 20000 });
+    const page = await browser.contexts()[0].newPage();
+    try {
+      let template: { url: string; headers: Record<string, string>; body: string } | null = null;
+      page.on('request', (r) => {
+        if (!template && /graphql/i.test(r.url()) && /JobSearchResultsX/.test(r.postData() || '')) {
+          template = { url: r.url(), headers: r.headers(), body: r.postData() || '' };
+        }
+      });
+      await page.goto('https://wellfound.com/jobs', { waitUntil: 'domcontentloaded', timeout: 45000 });
+      for (let i = 0; i < 20 && !template; i++) await page.waitForTimeout(500);
+      if (/\/login|\/signup/.test(page.url())) return { seen: 0, added: 0, inScope: 0, note: 'not logged in to Wellfound' };
+      const t = template as { url: string; headers: Record<string, string>; body: string } | null;
+      if (!t) return { seen: 0, added: 0, inScope: 0, note: 'Wellfound search request not seen (page changed?)' };
+      const base = JSON.parse(t.body);
+      const headers = Object.fromEntries(Object.entries(t.headers).filter(([h]) => !/^(content-length|host|cookie|:)/i.test(h)));
+      const roles = Object.values(WELLFOUND_ROLE_TAGS);
+      const searches = [
+        { page: 1, locationTagIds: [] as string[], remoteCompanyLocationTagIds: [] as string[], roleTagIds: roles, jobTypes: ['full_time'], remotePreference: 'REMOTE_ONLY' },
+        { page: 1, locationTagIds: [WELLFOUND_INDIA_TAG], remoteCompanyLocationTagIds: [] as string[], roleTagIds: roles, jobTypes: ['full_time'], remotePreference: 'REMOTE_OPEN' },
+      ];
+      const kept = new Map<string, { startup: any; job: any }>();
+      let seen = 0;
+      for (const f of searches) {
+        for (let pg = 1; pg <= s.wellfoundMaxPages; pg++) {
+          const body = JSON.stringify({ ...base, variables: { ...base.variables, filterConfigurationInput: { ...base.variables.filterConfigurationInput, ...f, page: pg } } });
+          const res = await page.evaluate(
+            async ({ url, headers, body }) => {
+              const r = await fetch(url, { method: 'POST', headers, body, credentials: 'include' });
+              return { status: r.status, text: await r.text() };
+            },
+            { url: t.url, headers, body },
+          );
+          let data: any;
+          try {
+            data = JSON.parse(res.text);
+          } catch {
+            throw new Error(`Wellfound search answered ${res.status} (not JSON)`);
+          }
+          if (data.errors?.length) throw new Error(`Wellfound search: ${String(data.errors[0].message).slice(0, 160)}`);
+          for (const x of wellfoundListings(data)) {
+            seen++;
+            if (wellfoundKeep(x.job, s.wellfoundMaxDays)) kept.set(String(x.job.id), x);
+          }
+          if (!data.data?.talent?.jobSearchResults?.hasNextPage) break;
+          await page.waitForTimeout(1500);
+        }
+      }
+      const drafts: LeadDraft[] = [];
+      for (const [id, x] of [...kept.entries()].slice(0, s.wellfoundMaxDetails)) {
+        if (await this.repo.count({ where: { externalId: `wellfound:${id}` } })) continue;
+        const html = await page
+          .evaluate(async (u) => {
+            const r = await fetch(u, { credentials: 'include' });
+            return r.ok ? r.text() : '';
+          }, `/jobs/${id}-${x.job.slug}`)
+          .catch(() => '');
+        drafts.push(fromWellfound(x.startup, x.job, html ? wellfoundDetailFromHtml(html, id) : null));
+        await page.waitForTimeout(1000);
+      }
+      const r = await this.upsert(drafts);
+      return { seen, ...r, note: `${kept.size} open to India` };
+    } finally {
+      await page.close().catch(() => {});
+      // Leave the owner's Chrome running: only this client's connection goes.
+      // (close() on a CDP-attached browser only disconnects; checked 2026-12-28, Chrome stayed up.)
+      await browser.close().catch(() => {});
+    }
+  }
+
+  /** Work at a Startup: replay the page's own Algolia query (engineering, full-time) and keep jobs open to the owner. */
+  async huntWaas(): Promise<{ seen: number; added: number; inScope: number; note: string }> {
+    const s = this.settings();
+    const cdp = 'http://127.0.0.1:9222';
+    const up = await fetch(`${cdp}/json/version`, { signal: AbortSignal.timeout(4000) }).then((r) => r.ok).catch(() => false);
+    if (!up) return { seen: 0, added: 0, inScope: 0, note: 'AutoApply Chrome not running' };
+    const browser = await chromium.connectOverCDP(cdp, { timeout: 20000 });
+    const page = await browser.contexts()[0].newPage();
+    try {
+      let template: { url: string; headers: Record<string, string>; body: string } | null = null;
+      page.on('request', (r) => {
+        if (!template && /algolia\.net\/1\/indexes/.test(r.url()) && /WaaSPublicCompanyJob/.test(r.postData() || '')) template = { url: r.url(), headers: r.headers(), body: r.postData() || '' };
+      });
+      await page.goto('https://www.workatastartup.com/companies?jobType=fulltime&role=eng&layout=list-compact&sortBy=created_desc', { waitUntil: 'domcontentloaded', timeout: 45000 });
+      for (let i = 0; i < 20 && !template; i++) await page.waitForTimeout(500);
+      if (/account\.ycombinator\.com|\/users\/sign_in/.test(page.url())) return { seen: 0, added: 0, inScope: 0, note: 'not logged in to Work at a Startup' };
+      const t = template as { url: string; headers: Record<string, string>; body: string } | null;
+      if (!t) return { seen: 0, added: 0, inScope: 0, note: 'job search request not seen (page changed?)' };
+      const base = JSON.parse(t.body);
+      const req = base.requests[0];
+      const headers = Object.fromEntries(Object.entries(t.headers).filter(([h]) => !/^(content-length|host|cookie|:|origin|referer|user-agent)/i.test(h)));
+      const drafts: LeadDraft[] = [];
+      let seen = 0;
+      for (let pg = 0; pg < s.waasMaxPages; pg++) {
+        const params = new URLSearchParams(req.params);
+        params.set('attributesToRetrieve', '["*"]');
+        params.set('hitsPerPage', '100');
+        params.set('page', String(pg));
+        params.delete('distinct');
+        const body = JSON.stringify({ ...base, requests: [{ ...req, params: params.toString() }] });
+        const text = await page.evaluate(
+          async ({ url, headers, body }) => {
+            const r = await fetch(url, { method: 'POST', headers, body });
+            return r.text();
+          },
+          { url: t.url, headers, body },
+        );
+        const r0 = JSON.parse(text)?.results?.[0];
+        if (!r0) throw new Error(`Work at a Startup search: ${text.slice(0, 160)}`);
+        for (const h of r0.hits || []) {
+          seen++;
+          if (waasKeep(h, s.waasMaxDays, s.maxMinYears)) drafts.push(fromWaas(h));
+        }
+        if (pg + 1 >= (r0.nbPages || 0)) break;
+        await page.waitForTimeout(1000);
+      }
+      const r = await this.upsert(drafts);
+      return { seen, ...r, note: `${drafts.length} open to you` };
+    } finally {
+      await page.close().catch(() => {});
+      await browser.close().catch(() => {});
+    }
+  }
+
   async huntHackerNews(): Promise<{ thread: string; seen: number; added: number; inScope: number }> {
     const s = await this.getJson('https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=6');
     const thread = (s.hits || []).find((h: any) => /who is hiring/i.test(h.title || ''));
@@ -357,8 +569,11 @@ export class ContractsService implements OnModuleInit {
     try {
       const h = await this.huntHimalayas();
       const ft = s.himalayasFullTime ? await this.huntHimalayasFullTime() : null;
+      const rb = s.remoteBoards !== false ? await this.huntRemoteBoards().catch((e) => ({ seen: 0, added: 0, inScope: 0, perSource: `failed: ${e.message}` })) : null;
+      const wf = s.wellfound !== false ? await this.huntWellfound().catch((e) => ({ seen: 0, added: 0, inScope: 0, note: `failed: ${String(e.message).slice(0, 120)}` })) : null;
+      const ws = s.waas !== false ? await this.huntWaas().catch((e) => ({ seen: 0, added: 0, inScope: 0, note: `failed: ${String(e.message).slice(0, 120)}` })) : null;
       const n = s.hackerNews ? await this.huntHackerNews().catch((e) => ({ thread: `failed: ${e.message}`, seen: 0, added: 0, inScope: 0 })) : null;
-      const summary = `Himalayas: ${h.added} new (${h.inScope} in scope) of ${h.seen} contract listings${ft ? `; full-time remote: ${ft.added} new (${ft.inScope} in scope) of ${ft.seen}` : ''}${n ? `; Hacker News (${n.thread}): ${n.added} new (${n.inScope} in scope) of ${n.seen} posts` : ''}`;
+      const summary = `Himalayas: ${h.added} new (${h.inScope} in scope) of ${h.seen} contract listings${ft ? `; full-time remote: ${ft.added} new (${ft.inScope} in scope) of ${ft.seen}` : ''}${ws ? `; Work at a Startup: ${ws.added} new (${ws.inScope} in scope) of ${ws.seen} jobs, ${ws.note}` : ''}${wf ? `; Wellfound: ${wf.added} new (${wf.inScope} in scope) of ${wf.seen} listings, ${wf.note}` : ''}${rb ? `; international feeds: ${rb.added} new (${rb.inScope} in scope) of ${rb.seen} [${rb.perSource}]` : ''}${n ? `; Hacker News (${n.thread}): ${n.added} new (${n.inScope} in scope) of ${n.seen} posts` : ''}`;
       this.update({ lastHuntAt: new Date().toISOString(), lastHuntSummary: summary });
       this.logger.log(`Contracts hunt: ${summary}`);
       return summary;
