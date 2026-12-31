@@ -4,7 +4,9 @@ import { Repository } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Locator, Page } from 'playwright';
-import { Job } from '../../database/entities/job.entity';
+import { Job, JobPlatform } from '../../database/entities/job.entity';
+import { createHash } from 'crypto';
+import { firstNameFromEmail, openingSentence, sharedSkills, tidyTitle } from '../screenshot-apply/feed-email';
 import { Application, ApplicationStatus } from '../../database/entities/application.entity';
 import { In } from 'typeorm';
 import { BrowserService } from '../browser/browser.service';
@@ -393,6 +395,89 @@ export class OutreachService {
     return rec;
   }
 
+  /**
+   * Owner request 2026-12-28: a LinkedIn feed post (shared as a screenshot) asks for resumes by email. Draft the
+   * application email with the same builder as an HR reply, keep it on the board (HR messages, "Replies needing your
+   * action") and wait: it leaves only with the owner's Send. Never sends, never connects.
+   */
+  async draftPostEmail(
+    input: { to: string; title?: string; company?: string; postText: string; poster?: string },
+    tailor?: (jobId: string) => Promise<unknown>,
+  ): Promise<OutreachRecord> {
+    const to = input.to.trim();
+    const title = tidyTitle((input.title || 'Open role').replace(/\s*\|.*$/, '')) || 'Open role';
+    const company = (input.company || '').trim() || to.split('@')[1]?.split('.')[0] || 'the company';
+    const key = createHash('sha1').update(`${to.toLowerCase()}|${title.toLowerCase()}`).digest('hex').slice(0, 16);
+    const url = `feed-post:${key}`;
+    let job = await this.jobRepo.findOne({ where: { url } });
+    const master = this.masterText();
+    if (!job) {
+      job = this.jobRepo.create({ url, platform: JobPlatform.OTHER, source: 'feed-post', title, company });
+    }
+    job.jdText = input.postText;
+    // The builder's "relevance" line reads matchedSkills: only skills the post names AND the master lists.
+    job.assessment = { ...(job.assessment || {}), matchedSkills: sharedSkills(input.postText, master), summary: 'LinkedIn feed post shared by the owner (email application)', source: 'feed-post' } as any;
+    job.ownerShared = true;
+    job = await this.jobRepo.save(job);
+    // Same as every other job (owner, 2026-12-28): a resume tailored to this post; the master PDF only if that fails.
+    if (tailor) {
+      try {
+        await tailor(job.id);
+      } catch (e: any) {
+        this.logger.warn(`Feed post ${company}: tailored resume failed, the master PDF is attached instead: ${String(e?.message || e).slice(0, 200)}`);
+      }
+    }
+    const all = this.load();
+    let rec = all.find((r) => r.jobId === job!.id);
+    const now = new Date().toISOString();
+    if (!rec) {
+      rec = { jobId: job.id, company, title, contact: null, candidates: [], message: '', status: 'replied', createdAt: now, updatedAt: now };
+      all.push(rec);
+    }
+    if (rec.email?.status === 'sent') return rec;
+    // Dismissed on the board (or sent by hand from Gmail): never drafted or sent again.
+    if (rec.status === 'skipped') return rec;
+    rec.reply = { text: `LinkedIn feed post${input.poster ? ` by ${input.poster}` : ''}: send resumes to ${to}.`, at: now, source: 'manual', emails: [to] } as OutreachReply;
+    rec.status = 'replied';
+    rec.email = await this.buildEmailDraft(rec, to);
+    rec.updatedAt = now;
+    this.save();
+    // Owner rule 2026-12-28: these application emails go out by themselves, no Send click. Never twice to one address.
+    const autoSend = this.settingsService.getRaw().outreach?.autoSendPostEmails !== false;
+    // Another record to the same address that was sent, or handled by hand (skipped), blocks the automatic send.
+    const already = all.some((r) => r !== rec && !!r.email && r.email.to.toLowerCase() === to.toLowerCase() && (r.email.status === 'sent' || r.status === 'skipped'));
+    if (autoSend && !already) {
+      try {
+        return await this.sendEmail(job.id);
+      } catch (e: any) {
+        this.logger.warn(`Feed post ${company}: automatic send failed, the draft waits on the board: ${String(e?.message || e).slice(0, 200)}`);
+      }
+    }
+    this.eventsGateway.server?.emit('hunt:status', { stage: 'outreach_reply', status: `Feed post: an application email to ${to} (${company}) is drafted on the board; it leaves only with your Send.`, timestamp: new Date().toLocaleTimeString() });
+    return rec;
+  }
+
+  private masterText(): string {
+    try {
+      const configured = this.settingsService.getRaw().assessment.masterResumePath;
+      const file = path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured);
+      return fs.readFileSync(file, 'utf8');
+    } catch {
+      return '';
+    }
+  }
+
+  /** The master resume PDF next to the master text (attached when a job has no tailored resume). */
+  private masterPdf(): string | null {
+    try {
+      const configured = this.settingsService.getRaw().assessment.masterResumePath;
+      const file = (path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured)).replace(/\.txt$/i, '.pdf');
+      return fs.existsSync(file) ? file : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Edit the drafted email (subject, body, recipient, attachments) before sending. */
   setEmail(jobId: string, patch: Partial<Pick<OutreachEmail, 'to' | 'subject' | 'body' | 'attachments'>>): OutreachRecord {
     const rec = this.forJob(jobId);
@@ -481,7 +566,9 @@ export class OutreachService {
       ? /^I\b/.test(summaryFirst)
         ? sentence(summaryFirst)
         : sentence(`I am ${/^[AEIOU]/i.test(summaryFirst) ? 'an' : 'a'} ${summaryFirst}`)
-      : `I am a Full Stack Engineer with ${profile.totalExperienceYears ? `${profile.totalExperienceYears} years` : 'several years'} of experience building production applications end to end.`;
+      : openingSentence(this.masterText())
+        ? sentence(`I am ${/^[AEIOU]/i.test(openingSentence(this.masterText())) ? 'an' : 'a'} ${openingSentence(this.masterText())}`)
+        : `I am a Full Stack Engineer with ${profile.totalExperienceYears ? `${profile.totalExperienceYears} years` : 'several years'} of experience building production applications end to end.`;
 
     // 2. Relevance: the requirements the assessment matched (technologies and skills only, no near-duplicates).
     const matched: string[] = [];
@@ -522,7 +609,7 @@ export class OutreachService {
     const degree = edu?.degree ? plain(edu.degree).replace(/,\s*/, ' in ') : '';
     const education = edu && degree ? `I hold a ${degree} from ${plain(edu.institution)}.` : '';
     const body = [
-      'Dear Hiring Team,',
+      firstNameFromEmail(to) ? `Dear ${firstNameFromEmail(to)},` : 'Dear Hiring Team,',
       '',
       `I am writing to apply for the position of ${rec.title} at ${rec.company}. ${identity}`,
       '',
@@ -538,7 +625,8 @@ export class OutreachService {
     ]
       .filter((line, i, arr) => !(line === '' && arr[i - 1] === ''))
       .join('\n');
-    const attachments = [app?.resumePath].filter((p): p is string => !!p && fs.existsSync(p));
+    // No tailored resume (a feed post has no application): the master resume PDF goes instead.
+    const attachments = [app?.resumePath || this.masterPdf()].filter((p): p is string => !!p && fs.existsSync(p));
     return { to, subject: `Application for the position of ${rec.title} – ${fullName}`, body, attachments, status: 'draft' };
   }
 

@@ -16,6 +16,9 @@ import { EasyApplyModule } from '../easy-apply/easy-apply.module';
 import { PostsModule } from '../posts/posts.module';
 import { OutreachModule } from '../outreach/outreach.module';
 import { HiristLinkModule } from '../hirist/hirist-link';
+import { ResponsesModule } from '../responses/responses.module';
+import { BriefingService } from './briefing.service';
+import { AiModule } from '../ai/ai.module';
 
 @Module({
   imports: [
@@ -32,8 +35,10 @@ import { HiristLinkModule } from '../hirist/hirist-link';
     EasyApplyModule,
     PostsModule,
     OutreachModule,
+    ResponsesModule,
+    AiModule,
   ],
-  providers: [SessionService],
+  providers: [SessionService, BriefingService],
   controllers: [SessionController],
   exports: [SessionService],
 })

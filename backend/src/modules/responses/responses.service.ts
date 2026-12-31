@@ -4,6 +4,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Interval } from '@nestjs/schedule';
 import { In, IsNull, MoreThan, Not, Repository } from 'typeorm';
 import { ImapFlow } from 'imapflow';
+import { answeredByOwner, SentMail } from './owner-replied';
+/** One inbox email for the daily inbox report (same shape as session/inbox-digest InboxMail). */
+export interface InboxMailRaw { messageId: string; inReplyTo?: string; fromAddress: string; fromName: string; subject: string; text: string; date: string; seen: boolean }
 import { simpleParser } from 'mailparser';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -181,6 +184,7 @@ export class ResponsesService implements OnModuleInit {
     let read = 0;
     const recorded: ApplicationResponse[] = [];
     const rejudged: string[] = [];
+    let sent: SentMail[] = [];
     try {
       // From the last successful check (minus a day: IMAP SINCE is by date), or a long look back the first time.
       const last = this.settings().lastCheckAt;
@@ -253,6 +257,11 @@ export class ResponsesService implements OnModuleInit {
         } finally {
           lock.release();
         }
+        // Owner rule 2026-12-30: read the Sent folder too, so an email he already answered is not "waiting for you".
+        sent = await this.readSent(client).catch((e) => {
+          this.logger.warn(`Sent folder not read: ${e.message}`);
+          return [] as SentMail[];
+        });
       } finally {
         await client.logout().catch(() => undefined);
       }
@@ -274,11 +283,101 @@ export class ResponsesService implements OnModuleInit {
     this.logger.log(`Response check: ${this.lastResult}`);
     // A rejection closes its conversation: reminders and older to-dos on it stop waiting for the owner.
     await this.settle();
+    await this.closeAnswered(sent);
     if (recorded.length) this.events.server?.emit('responses:new', { count: recorded.length, needsOwner: owner.length });
     // Count what is still open after newer messages on the same thread closed older ones.
     const open = owner.length ? await this.repo.find({ where: { id: In(owner.map((r) => r.id)), needsOwner: true } }) : [];
     if (open.length && this.settings().alertOwner) this.alertOwner(open);
     return { read, recorded: recorded.length, needsOwner: open.length, statusChanges: changes, ...(opts.reclassify ? { rejudged } : {}) };
+  }
+
+  /**
+   * Every inbox email of the last `hours`, read or unread (owner 2026-12-31: "even if it was already read by me").
+   * BODY.PEEK: nothing is marked read. Also returns the Sent envelopes so answered mail can be marked replied.
+   */
+  async readInbox(hours = 24): Promise<{ mails: InboxMailRaw[]; sent: SentMail[] }> {
+    const c = this.creds();
+    if (!c.user || !c.pass) throw new Error('Mailbox not configured: set EMAIL_USER and EMAIL_APP_PASSWORD in backend/.env');
+    const cutoff = Date.now() - hours * 3600000;
+    const since = new Date(cutoff);
+    since.setHours(0, 0, 0, 0);
+    const client = new ImapFlow({ host: c.host, port: c.port, secure: true, auth: { user: c.user, pass: c.pass }, logger: false });
+    client.on('error', (err: any) => this.logger.warn(`IMAP connection error (inbox report): ${err?.message || err}`));
+    const mails: InboxMailRaw[] = [];
+    let sent: SentMail[] = [];
+    await client.connect();
+    try {
+      const lock = await client.getMailboxLock('INBOX');
+      try {
+        const uids: number[] = [];
+        const meta = new Map<number, { seen: boolean; date: Date }>();
+        for await (const m of client.fetch({ since }, { envelope: true, flags: true }, { uid: true })) {
+          const date = m.envelope?.date ? new Date(m.envelope.date as any) : new Date();
+          if (date.getTime() < cutoff) continue;
+          uids.push(m.uid);
+          meta.set(m.uid, { seen: !!m.flags?.has('\\Seen'), date });
+        }
+        if (uids.length) {
+          for await (const msg of client.fetch(uids.slice(-300), { source: true, envelope: true }, { uid: true })) {
+            if (!msg.source) continue;
+            try {
+              const parsed = await simpleParser(msg.source);
+              const f = msg.envelope?.from?.[0] || ({} as any);
+              const text = parsed.text || (typeof parsed.html === 'string' ? parsed.html.replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ') : '');
+              mails.push({
+                messageId: msg.envelope?.messageId || `uid-${msg.uid}`,
+                inReplyTo: msg.envelope?.inReplyTo || undefined,
+                fromAddress: String(f.address || '').toLowerCase(),
+                fromName: f.name || '',
+                subject: parsed.subject || msg.envelope?.subject || '',
+                text: text.slice(0, 6000),
+                date: (meta.get(msg.uid)?.date || new Date()).toISOString(),
+                seen: meta.get(msg.uid)?.seen ?? false,
+              });
+            } catch (err: any) {
+              this.logger.warn(`Inbox report: could not read uid ${msg.uid}: ${err.message}`);
+            }
+          }
+        }
+      } finally {
+        lock.release();
+      }
+      sent = await this.readSent(client).catch(() => [] as SentMail[]);
+    } finally {
+      await client.logout().catch(() => undefined);
+    }
+    mails.sort((a, b) => b.date.localeCompare(a.date));
+    return { mails, sent };
+  }
+
+  /** Envelopes of the owner's own sent mail from the last 45 days (read only). */
+  private async readSent(client: ImapFlow): Promise<SentMail[]> {
+    const boxes = await client.list();
+    const box = boxes.find((b: any) => b.specialUse === '\\Sent')?.path || '[Gmail]/Sent Mail';
+    const lock = await client.getMailboxLock(box);
+    const out: SentMail[] = [];
+    try {
+      const since = new Date(Date.now() - 45 * 86400000);
+      for await (const m of client.fetch({ since }, { envelope: true }, { uid: true })) {
+        const env = m.envelope;
+        if (!env) continue;
+        const to = [...(env.to || []), ...(env.cc || [])].map((a: any) => String(a.address || '').toLowerCase()).filter(Boolean);
+        out.push({ to, inReplyTo: env.inReplyTo || undefined, date: env.date ? new Date(env.date as any) : new Date(0) });
+      }
+    } finally {
+      lock.release();
+    }
+    return out;
+  }
+
+  /** Close every open employer email the owner has answered since it arrived (owner rule 2026-12-30). */
+  private async closeAnswered(sent: SentMail[]): Promise<number> {
+    if (!sent.length) return 0;
+    const open = await this.repo.find({ where: { needsOwner: true } });
+    const ids = answeredByOwner(open as any, sent);
+    for (const id of ids) await this.markHandled(id, true, false);
+    if (ids.length) this.logger.log(`Closed ${ids.length} email(s) the owner already answered (Sent folder)`);
+    return ids.length;
   }
 
   private countText(list: ApplicationResponse[]): string {

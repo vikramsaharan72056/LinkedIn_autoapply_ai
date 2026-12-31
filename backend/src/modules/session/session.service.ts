@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, MoreThanOrEqual } from 'typeorm';
 import { Interval } from '@nestjs/schedule';
@@ -20,10 +20,11 @@ import { EasyApplyService } from '../easy-apply/easy-apply.service';
 import { PostsService } from '../posts/posts.service';
 import { ContractsService } from '../contracts/contracts.service';
 import { OutreachService } from '../outreach/outreach.service';
+import { BriefingService } from './briefing.service';
 import * as fs from 'fs';
 import * as path from 'path';
 
-export type SessionPhase = 'idle' | 'alerting' | 'email' | 'notifications' | 'saved' | 'feed' | 'hiring' | 'hirist' | 'connect' | 'connections' | 'search' | 'contracts' | 'autopilot' | 'post' | 'applying' | 'finishing';
+export type SessionPhase = 'idle' | 'alerting' | 'briefing' | 'email' | 'notifications' | 'saved' | 'feed' | 'hiring' | 'hirist' | 'connect' | 'connections' | 'search' | 'contracts' | 'autopilot' | 'post' | 'applying' | 'finishing';
 
 export interface SessionSummary {
   startedAt: string;
@@ -47,7 +48,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Between sessions the background pings stay quiet.
  */
 @Injectable()
-export class SessionService {
+export class SessionService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SessionService.name);
   private active = false;
   private stopRequested = false;
@@ -55,10 +56,17 @@ export class SessionService {
   private startedAt: Date | null = null;
   private endsAt: Date | null = null;
   private lastStartedAt: Date | null = null;
+  /** Safe deploys (owner 2026-12-30): steps finished in the running session, saved so a restart resumes instead of starting over. */
+  private inProgress: { startedAt: string; trigger: string; done: number[] } | null = null;
+  private interrupted: { startedAt: string; trigger: string; done: number[] } | null = null;
+  private stepIndex = 0;
+  private resumeSkip = new Set<number>();
   private lastSummary: SessionSummary | null = null;
   private current: SessionSummary | null = null;
   private log: { at: string; message: string }[] = [];
   private readonly statePath = path.resolve(process.cwd(), 'data', 'session.json');
+  /** Index of the next saved search to scan; searches rotate across sessions under a time budget (2026-12-29). */
+  private searchCursor = 0;
 
   private loadState(): void {
     try {
@@ -66,6 +74,8 @@ export class SessionService {
         const st = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
         if (st.lastStartedAt) this.lastStartedAt = new Date(st.lastStartedAt);
         if (st.lastSummary) this.lastSummary = st.lastSummary;
+        if (typeof st.searchCursor === 'number') this.searchCursor = st.searchCursor;
+        if (st.inProgress?.startedAt && !this.active) this.interrupted = st.inProgress;
       }
     } catch {
       /* ignore */
@@ -75,7 +85,7 @@ export class SessionService {
   private saveState(): void {
     try {
       fs.mkdirSync(path.dirname(this.statePath), { recursive: true });
-      fs.writeFileSync(this.statePath, JSON.stringify({ lastStartedAt: this.lastStartedAt, lastSummary: this.lastSummary }, null, 2));
+      fs.writeFileSync(this.statePath, JSON.stringify({ lastStartedAt: this.lastStartedAt, lastSummary: this.lastSummary, searchCursor: this.searchCursor, inProgress: this.inProgress }, null, 2));
     } catch {
       /* ignore */
     }
@@ -100,7 +110,31 @@ export class SessionService {
     private readonly posts: PostsService,
     private readonly contracts: ContractsService,
     private readonly outreach: OutreachService,
+    private readonly briefing: BriefingService,
   ) {}
+
+  /** Owner 2026-12-30: after a restart, brief the owner on employer replies first (unless a session does it). */
+  onApplicationBootstrap() {
+    // A session cut off by a restart (deploy, crash) continues from the step it reached (owner 2026-12-30).
+    this.loadState();
+    this.stateLoaded = true;
+    const cut = this.interrupted;
+    const ceilingH = this.settingsService.getRaw().schedule.maxHours || 6;
+    if (cut && Date.now() - new Date(cut.startedAt).getTime() < ceilingH * 3600_000) {
+      setTimeout(() => {
+        if (!this.active) this.start('resume').catch((e) => this.logger.error(`Session resume failed: ${e.message}`));
+      }, 90_000);
+    } else if (cut) {
+      this.interrupted = null;
+      this.inProgress = null;
+      this.saveState();
+    }
+    setTimeout(() => {
+      const last = this.briefing.last();
+      if (this.active || (last && Date.now() - new Date(last.at).getTime() < 6 * 3600_000)) return;
+      this.briefing.run().catch((e) => this.logger.warn(`Start-up briefing failed: ${e.message}`));
+    }, 3 * 60_000);
+  }
 
   get isActive(): boolean {
     return this.active;
@@ -129,8 +163,34 @@ export class SessionService {
     const s = this.settingsService.getRaw().schedule;
     if (!s.enabled) return null;
     if (this.active) return null;
+    // Fixed daily start times (owner 2026-12-29) replace the every-N-hours rhythm when set.
+    if (s.startTimes?.length) return this.nextFixedStart(s.startTimes);
     if (!this.lastStartedAt) return new Date();
     return new Date(this.lastStartedAt.getTime() + s.everyHours * 3600_000);
+  }
+
+  /** The slot that is due now (missed by under 8 hours and not yet started), else the next slot ahead. */
+  private nextFixedStart(times: string[], now = new Date()): Date | null {
+    const slots: Date[] = [];
+    for (const dayOffset of [-1, 0, 1]) {
+      for (const t of times) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(t).trim());
+        if (!m) continue;
+        const d = new Date(now);
+        d.setDate(d.getDate() + dayOffset);
+        d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+        slots.push(d);
+      }
+    }
+    if (!slots.length) return null;
+    slots.sort((a, b) => a.getTime() - b.getTime());
+    const last = this.lastStartedAt?.getTime() ?? 0;
+    // const catchUpMs = 4 * 3600_000;
+    // 2026-12-30: the stack was down at 08:30 and back at 13:30; the owner wants a missed slot run on return (up to 8 h, the gap to the next slot).
+    const catchUpMs = 8 * 3600_000;
+    const due = slots.filter((d) => d.getTime() <= now.getTime() && now.getTime() - d.getTime() < catchUpMs && last < d.getTime());
+    if (due.length) return due[due.length - 1];
+    return slots.find((d) => d.getTime() > now.getTime()) ?? null;
   }
 
   private note(message: string) {
@@ -164,17 +224,26 @@ export class SessionService {
     this.start('schedule').catch((err) => this.logger.error(`Session failed: ${err.message}`));
   }
 
-  async start(trigger: 'schedule' | 'manual' = 'manual'): Promise<SessionSummary> {
+  async start(trigger: 'schedule' | 'manual' | 'resume' = 'manual'): Promise<SessionSummary> {
     if (this.active) throw new Error('A session is already running');
     const s = this.settingsService.getRaw().schedule;
     this.active = true;
     this.stopRequested = false;
     this.autopilot.sessionActive = true;
     this.emailAlerts.sessionActive = true;
-    this.startedAt = new Date();
+    const resume = trigger === 'resume' ? this.interrupted : null;
+    this.interrupted = null;
+    // this.startedAt = new Date();
+    // A resumed session keeps its original start (and so its safety ceiling) and skips the steps it already did.
+    this.startedAt = resume ? new Date(resume.startedAt) : new Date();
+    this.resumeSkip = new Set(resume?.done || []);
+    this.stepIndex = 0;
+    this.inProgress = { startedAt: this.startedAt.toISOString(), trigger: resume?.trigger || trigger, done: [...this.resumeSkip] };
     this.lastStartedAt = this.startedAt;
     this.saveState();
-    this.endsAt = new Date(this.startedAt.getTime() + s.windowMinutes * 60_000);
+    // this.endsAt = new Date(this.startedAt.getTime() + s.windowMinutes * 60_000);
+    // Owner 2026-12-29: untilDone sessions have no window, only a safety ceiling (maxHours, default 6).
+    this.endsAt = new Date(this.startedAt.getTime() + (s.untilDone ? (s.maxHours || 6) * 60 : s.windowMinutes) * 60_000);
     const summary: SessionSummary = {
       startedAt: this.startedAt.toISOString(),
       jobsBefore: await this.jobRepo.count(),
@@ -190,12 +259,23 @@ export class SessionService {
     const questionsBefore = this.easyApply.questionsAsked;
     try {
       this.phase = 'alerting';
-      this.note(`Session started (${trigger}); window ${s.windowMinutes} min`);
-      this.alerts.raise(
-        'session_start',
-        'AutoApply session starting. Please pay attention: keep the board open, and be ready to run the assessment prompt in Claude Desktop when asked.',
-        { repeat: 3, intervalSec: 40 },
-      );
+      // this.note(`Session started (${trigger}); window ${s.windowMinutes} min`);
+      if (resume) {
+        this.note(`Session resumed after a restart: ${this.resumeSkip.size} step(s) already done are skipped`);
+      } else {
+        this.note(`Session started (${trigger}); ${s.untilDone ? `runs until done (ceiling ${s.maxHours || 6} h)` : `window ${s.windowMinutes} min`}`);
+        this.alerts.raise(
+          'session_start',
+          'AutoApply session starting. It runs on its own; I will ask you only if a form question needs your answer.',
+          { repeat: 3, intervalSec: 40 },
+        );
+      }
+
+      // Owner 2026-12-30: first say what employers and recruiters sent (Gmail, LinkedIn messages and invitations), then run.
+      await this.step('briefing', async () => {
+        const b = await this.briefing.run();
+        this.note(`Briefing: ${b.items.length} open item(s), ${b.newCount} new${b.errors.length ? ` (${b.errors.join('; ').slice(0, 160)})` : ''}`);
+      });
 
       await this.step('email', async () => {
         const r = await this.emailAlerts.checkNow();
@@ -275,19 +355,50 @@ export class SessionService {
         const r = await this.contracts.hunt();
         if (r !== 'not due') this.note(`Contracts: ${r}`);
       });
+      // 2026-12-29: 19 searches took ~80 min, so 17 ready jobs waited the whole session. Apply what is ready first,
+      // then scan for at most searchMinutes (default 15), rotating through the searches across sessions.
+      await this.step('autopilot', async () => {
+        const st = await this.autopilot.status();
+        if (st.running || !st.readyToApply) return;
+        const t = await this.autopilot.runCycle();
+        this.lastAutopilotRun = Date.now();
+        this.note(`Apply first (${st.readyToApply} ready): ${t}`);
+      });
       await this.step('search', async () => {
         const urls = (s.searchUrls || []).map((u) => u.trim()).filter(Boolean);
         if (!urls.length) {
           this.note('Search: no saved search URLs configured (Settings > Schedule)');
           return;
         }
-        for (const url of urls) {
+        // const budgetMs = (s.searchMinutes || 15) * 60_000;
+        // untilDone (owner 2026-12-29): every search is scanned, no time budget.
+        const budgetMs = s.untilDone ? Number.POSITIVE_INFINITY : (s.searchMinutes || 15) * 60_000;
+        const searchStart = Date.now();
+        const start = this.searchCursor % urls.length;
+        let scanned = 0;
+        for (let k = 0; k < urls.length; k++) {
           if (this.stopRequested) break;
+          if (scanned > 0 && Date.now() - searchStart > budgetMs) {
+            this.note(`Search: time budget (${s.searchMinutes || 15} min) used after ${scanned} of ${urls.length} searches; the next session continues from there`);
+            break;
+          }
+          const url = urls[(start + k) % urls.length];
+          this.searchCursor = (start + k + 1) % urls.length;
+          this.saveState();
+          scanned++;
           const page = await this.browserService.getOrOpenLinkedInPage(url);
           if (!page.url().startsWith(url.split('?')[0])) await page.goto(url, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
           await sleep(4000);
           const r = await this.linkedInJobs.scanJobList({ maxJobs: s.maxJobsPerSearch || 25, skipApplied: true, onlyEasyApply: true });
           this.note(`Search scan: ${r.saved} new Easy Apply job(s) from ${url.slice(0, 60)}`);
+          // 2026-12-30: with no search budget the 19 searches took ~80 min and nothing was applied for 52 min while
+          // 30 jobs were ready. Apply what is ready after every search, then go on to the next one.
+          const ap = await this.autopilot.status();
+          if (!ap.running && ap.readyToApply > 0 && !this.stopRequested) {
+            const t = await this.autopilot.runCycle().catch((e) => `failed: ${String(e.message).slice(0, 100)}`);
+            this.lastAutopilotRun = Date.now();
+            this.note(`Between searches (${ap.readyToApply} ready): ${t}`);
+          }
         }
       });
 
@@ -329,18 +440,39 @@ export class SessionService {
 
       // Keep applying as assessments land until the window closes.
       this.phase = 'applying';
-      this.note('Applying phase: Autopilot runs every 3 minutes until the window closes');
+      // this.note('Applying phase: Autopilot runs every 3 minutes until the window closes');
+      const untilDone = s.untilDone === true;
+      this.note(untilDone ? 'Applying phase: runs until every ready and pending job is handled (no time limit)' : 'Applying phase: Autopilot runs every 3 minutes until the window closes');
+      let lastSig = '';
+      let lastProgressAt = Date.now();
       while (!this.stopRequested && Date.now() < this.endsAt.getTime()) {
         await sleep(15_000);
         if (this.stopRequested) break;
         const st = await this.autopilot.status();
-        if (!st.running && (st.readyToApply > 0 || st.queuedForDesktop !== queued) && Date.now() - this.lastAutopilotRun > 3 * 60_000) {
+        // if (!st.running && (st.readyToApply > 0 || st.queuedForDesktop !== queued) && Date.now() - this.lastAutopilotRun > 3 * 60_000) {
+        const work = untilDone ? st.readyToApply > 0 || st.queuedForDesktop > 0 : st.readyToApply > 0 || st.queuedForDesktop !== queued;
+        if (!st.running && work && Date.now() - this.lastAutopilotRun > 3 * 60_000) {
           this.lastAutopilotRun = Date.now();
           try {
             const t = await this.autopilot.runCycle();
             if (t && t !== 'nothing to do') this.note(`Autopilot: ${t}`);
           } catch (err: any) {
             summary.errors.push(`autopilot: ${String(err.message).slice(0, 120)}`);
+          }
+        }
+        if (untilDone) {
+          const now = await this.autopilot.status();
+          if (!now.running && now.readyToApply === 0 && now.queuedForDesktop === 0) {
+            this.note('Everything on the radar is handled: nothing left to apply or assess');
+            break;
+          }
+          const sig = `${now.readyToApply}/${now.queuedForDesktop}/${now.appliedToday}`;
+          if (sig !== lastSig) {
+            lastSig = sig;
+            lastProgressAt = Date.now();
+          } else if (!now.running && Date.now() - lastProgressAt > 30 * 60_000) {
+            this.note(`No progress for 30 min (${now.readyToApply} ready, ${now.queuedForDesktop} to assess, ${now.appliedToday}/${now.dailyApplyCap} applied today); ending the session`);
+            break;
           }
         }
       }
@@ -353,6 +485,7 @@ export class SessionService {
       summary.endedAt = new Date().toISOString();
       this.lastSummary = summary;
       this.current = null;
+      this.inProgress = null;
       this.saveState();
       const newJobs = summary.jobsAfter - summary.jobsBefore;
       const applied = summary.appliedAfter - summary.appliedBefore;
@@ -383,7 +516,22 @@ export class SessionService {
     return { stopped: true };
   }
 
+  /** What a restart would interrupt right now; the process manager waits while this is busy (safe deploys, 2026-12-30). */
+  busy(): { busy: boolean; reasons: string[] } {
+    const reasons: string[] = [];
+    if (this.active) reasons.push(`session (${this.phase})`);
+    if (this.easyApply.getState().running) reasons.push('an application is being filled');
+    return { busy: reasons.length > 0, reasons };
+  }
+
   private async step(phase: SessionPhase, fn: () => Promise<void>): Promise<void> {
+    const idx = this.stepIndex++;
+    if (this.resumeSkip.has(idx)) return;
+    const markDone = () => {
+      if (!this.inProgress) return;
+      this.inProgress.done.push(idx);
+      this.saveState();
+    };
     if (this.stopRequested) return;
     this.phase = phase;
     this.eventsGateway.server?.emit('session:update', this.status());
@@ -391,6 +539,7 @@ export class SessionService {
     for (;;) {
       try {
         await fn();
+        markDone();
         return;
       } catch (err: any) {
         const text = String(err.message);
@@ -403,6 +552,7 @@ export class SessionService {
         const msg = `${phase}: ${text.slice(0, 140)}`;
         this.current?.errors.push(msg);
         this.note(`Step failed, continuing: ${msg}`);
+        markDone();
         return;
       }
     }

@@ -381,6 +381,9 @@ export class HiristJudgeService {
       if (!standing.ok) this.logger.warn(`Standing resume problem: ${standing.problem}`);
       const jobs = await this.waiting(!!opts.rejudge);
       for (const job of jobs) {
+        // Owner rule 2026-12-28: a job the owner shared himself (screenshot) is applied with NO judging: experience,
+        // stack, freshness, third-party and scope checks are skipped. Only the posting guard below still applies.
+        const shared = !!job.ownerShared;
         // The posting guard (shared with LinkedIn) found instruction-like text: never apply to such a posting.
         if ((job as any).guardRisk === 'high') {
           result.judged++;
@@ -390,14 +393,14 @@ export class HiristJudgeService {
         // Owner rule: never apply for an excluded stack named in the title or among the first listed skills.
         // Owner rule: drop a job whose stated experience range starts at 5 years or more.
         const minExp = this.minExperience(job);
-        if (s.maxMinExperience > 0 && minExp !== null && minExp >= s.maxMinExperience) {
+        if (!shared && s.maxMinExperience > 0 && minExp !== null && minExp >= s.maxMinExperience) {
           result.judged++;
           const why = `asks ${minExp}+ years (${job.experienceText || 'range in the description'})`;
           await this.dropJob(job, `Dropped for Hirist: ${why}`, [`experience: ${why}`], { title: job.title, company: job.company, verdict: 'drop', why }, result);
           continue;
         }
         const excl = this.excludedHit(job);
-        if (excl) {
+        if (excl && !shared) {
           result.judged++;
           const why = excl.where === 'title' ? `title names ${excl.stacks.join(', ')}` : `top skills list ${excl.stacks.join(', ')}`;
           await this.dropJob(job, `Dropped for Hirist: excluded stack (${why})`, [`excluded stack: ${why}`], { title: job.title, company: job.company, verdict: 'drop', why }, result);
@@ -405,13 +408,13 @@ export class HiristJudgeService {
         }
         // 2026-11-17: late applications to crowded postings were never opened; apply only while the posting is fresh.
         const age = this.postingAge(job);
-        if (s.maxPostedDays > 0 && age !== null && age > s.maxPostedDays) {
+        if (!shared && s.maxPostedDays > 0 && age !== null && age > s.maxPostedDays) {
           result.judged++;
           const why = `posted ${age} days ago (limit ${s.maxPostedDays})`;
           await this.dropJob(job, `Dropped for Hirist: ${why}`, [`stale: ${why}`], { title: job.title, company: job.company, verdict: 'drop', why }, result);
           continue;
         }
-        if (s.skipThirdParty && job.viaThirdParty) {
+        if (!shared && s.skipThirdParty && job.viaThirdParty) {
           result.judged++;
           const why = 'posted through a third-party tool (no recruiter on Hirist)';
           await this.dropJob(job, `Dropped for Hirist: ${why}`, [why], { title: job.title, company: job.company, verdict: 'drop', why }, result);
@@ -419,7 +422,7 @@ export class HiristJudgeService {
         }
         const details = this.hasDetails(job);
         const v = this.judge(job.title, details ? job.jdText : '');
-        if (!details && !v.inScope) {
+        if (!shared && !details && !v.inScope) {
           // No description yet: a title that names another stack is out of scope; anything else waits for the scan.
           const other = this.otherStackInTitle(job.title);
           if (other.length) {
@@ -437,13 +440,13 @@ export class HiristJudgeService {
           continue;
         }
         result.judged++;
-        if (!v.inScope) {
+        if (!shared && !v.inScope) {
           await this.dropJob(job, v.summary, ['no MERN or Python/AI keyword matched'], { title: job.title, company: job.company, verdict: 'drop', why: 'no MERN / Python-AI signal' }, result);
           continue;
         }
         // Our stack must be what the posting is built on, not a passing mention (Tealium, LIMS and Shopify roles
         // matched on "javascript" alone).
-        if (s.requireCoreStack && !this.coreStackHit(job).length) {
+        if (!shared && s.requireCoreStack && !this.coreStackHit(job).length) {
           const why = `our stack is not in the title or top skills (${(job.techStack || []).slice(0, 5).join(', ') || 'no skills listed'})`;
           await this.dropJob(job, `Dropped for Hirist: ${why}`, [why], { title: job.title, company: job.company, verdict: 'drop', why }, result);
           continue;
