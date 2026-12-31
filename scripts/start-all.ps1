@@ -8,6 +8,10 @@
   shell:startup to have the whole stack up after login.
   Backend and UI run in their own minimised windows so their logs stay visible.
 #>
+# -Prod (architecture review Phase 1, 2026-12-31): build once and run without the TypeScript watcher, so saving a
+# file never restarts anything; deploy with `npm run build` (role-runner then restarts the idle process). Without -Prod
+# the watcher runs as before (the Doctor's code fixes rely on it).
+param([switch]$Prod)
 $ErrorActionPreference = 'Continue'
 $repo = Split-Path -Parent $PSScriptRoot
 
@@ -22,10 +26,24 @@ if (-not $engine) {
 }
 if ($engine) {
   Set-Location $repo
-  docker compose up -d 2>$null | Out-Null
-  Write-Host "Docker: Postgres + Redis up"
+  # docker compose up -d 2>$null | Out-Null
+  # Phase 1 (2026-12-31): the work queues run inside the backend now, so Redis is no longer started.
+  docker compose up -d postgres 2>$null | Out-Null
+  Write-Host "Docker: Postgres up"
 } else {
   Write-Warning "Docker engine not available; backend will fail to start"
+}
+
+# 1b. Local model (Ollama): answers, HR messages and post drafts (owner 2026-12-29: it was not running after a restart).
+if (Get-Process ollama -ErrorAction SilentlyContinue) { Write-Host "Ollama already running" } else {
+  $ollama = (Get-Command ollama -ErrorAction SilentlyContinue).Source
+  if (-not $ollama) { $ollama = "$env:LOCALAPPDATA\Programs\Ollama\ollama.exe" }
+  if (Test-Path $ollama) {
+    Start-Process $ollama -ArgumentList 'serve' -WindowStyle Hidden
+    Write-Host "Ollama starting"
+  } else {
+    Write-Warning "Ollama not found; form answers and post drafts will fail"
+  }
 }
 
 # 2. Backend: one TypeScript build watcher plus two independent processes, LinkedIn + core (port 3000) and the
@@ -33,24 +51,34 @@ if ($engine) {
 #    code never interrupts a LinkedIn application and vice versa (shared code restarts both).
 #    Logs live OUTSIDE backend\ so the build watcher never sees them.
 New-Item -ItemType Directory -Force -Path "$repo\logs" | Out-Null
+# Phase 1 (2026-12-31): logs go through scripts\log-pipe.mjs: UTF-8, rotated daily, 14 days kept (Tee-Object wrote
+# UTF-16 and never rotated; backend.log reached 289 MB). The old Tee-Object lines are kept below as comments.
+$pipe = "node '$repo\scripts\log-pipe.mjs'"
 $buildWatcher = Get-CimInstance Win32_Process -Filter "name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'nest' -and $_.CommandLine -match 'build' -and $_.CommandLine -match 'watch' }
-if ($buildWatcher) { Write-Host "Build watcher already running" } else {
-  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; npm run build:watch 2>&1 | Tee-Object -FilePath '$repo\logs\build.log' -Append" -WindowStyle Minimized
+if ($Prod) {
+  Write-Host "Production mode: one build, no watcher"
+  Push-Location "$repo\backend"; npm run build 2>&1 | Out-Null; Pop-Location
+} elseif ($buildWatcher) { Write-Host "Build watcher already running" } else {
+  # Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; npm run build:watch 2>&1 | Tee-Object -FilePath '$repo\logs\build.log' -Append" -WindowStyle Minimized
+  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; $pipe '$repo\logs\build.log' -- npm run build:watch" -WindowStyle Minimized
   Write-Host "Build watcher starting (minimised window; log: logs\build.log)"
 }
 if (Test-Port 3000) { Write-Host "LinkedIn backend already running (port 3000)" } else {
-  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; npm run start:linkedin 2>&1 | Tee-Object -FilePath '$repo\logs\backend.log' -Append" -WindowStyle Minimized
+  # Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; npm run start:linkedin 2>&1 | Tee-Object -FilePath '$repo\logs\backend.log' -Append" -WindowStyle Minimized
+  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; $pipe '$repo\logs\backend.log' -- npm run start:linkedin" -WindowStyle Minimized
   Write-Host "LinkedIn backend starting (minimised window; log: logs\backend.log)"
 }
 if (Test-Port 3002) { Write-Host "Hirist worker already running (port 3002)" } else {
-  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; npm run start:hirist 2>&1 | Tee-Object -FilePath '$repo\logs\hirist.log' -Append" -WindowStyle Minimized
+  # Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; npm run start:hirist 2>&1 | Tee-Object -FilePath '$repo\logs\hirist.log' -Append" -WindowStyle Minimized
+  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo\backend'; $pipe '$repo\logs\hirist.log' -- npm run start:hirist" -WindowStyle Minimized
   Write-Host "Hirist worker starting (minimised window; log: logs\hirist.log)"
 }
 
 # 2b. Doctor (port 3010): watches build.log, backend.log and hirist.log, turns errors into incidents and asks a
 #     headless Claude Code run to fix code bugs (restricted tools, compiler-verified, one-click revert).
 if (Test-Port 3010) { Write-Host "Doctor already running (port 3010)" } else {
-  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo'; node doctor\doctor.mjs 2>&1 | Tee-Object -FilePath '$repo\logs\doctor.log' -Append" -WindowStyle Minimized
+  # Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo'; node doctor\doctor.mjs 2>&1 | Tee-Object -FilePath '$repo\logs\doctor.log' -Append" -WindowStyle Minimized
+  Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$repo'; $pipe '$repo\logs\doctor.log' -- node doctor\doctor.mjs" -WindowStyle Minimized
   Write-Host "Doctor starting (minimised window; page: http://localhost:3010; log: logs\doctor.log)"
 }
 

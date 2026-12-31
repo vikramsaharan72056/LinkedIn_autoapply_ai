@@ -92,6 +92,16 @@ class Tail {
     if (st.size < this.offset) {
       this.offset = 0; // truncated / rotated
       this.partial = '';
+      // 2026-12-31: logs are rotated daily by scripts/log-pipe.mjs and the new file is UTF-8; sniff it again.
+      this.encoding = 'utf8';
+      try {
+        const fd0 = fs.openSync(this.file, 'r');
+        const h = Buffer.alloc(2);
+        if (fs.readSync(fd0, h, 0, 2, 0) === 2 && h[0] === 0xff && h[1] === 0xfe) this.encoding = 'utf16le';
+        fs.closeSync(fd0);
+      } catch {
+        /* keep utf8 */
+      }
     }
     if (st.size === this.offset) return;
     let len = st.size - this.offset;
