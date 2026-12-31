@@ -16,6 +16,8 @@ import { LinkedInHiringService } from '../linkedin/linkedin-hiring.service';
 import { LinkedInNotificationsService } from '../linkedin/linkedin-notifications.service';
 import { HiristJudgeService } from '../hirist-judge/hirist-judge.service';
 import { LocalJudgeService } from '../local-judge/local-judge.service';
+import { PastApplication, repeatProblem } from './repeat-guard';
+import { levelProblem } from './level-guard';
 
 export interface AutopilotStatus {
   enabled: boolean;
@@ -260,10 +262,10 @@ export class AutopilotService {
           .andWhere('job.isEasyApply = true')
           .andWhere('job.alreadyApplied = false')
           .andWhere('job.isClosed = false')
-          .andWhere("coalesce(job.guardRisk, 'none') <> 'high'")
+          .andWhere("(coalesce(job.guardRisk, 'none') <> 'high' OR job.ownerShared = true)")
           .andWhere("job.assessmentStatus = 'none'")
           .andWhere("length(coalesce(job.jdText, '')) > 50")
-          .andWhere('job.preScore >= :min', { min: a.minPreScoreToAssess })
+          .andWhere('(job.preScore >= :min OR job.ownerShared = true)', { min: a.minPreScoreToAssess })
           .orderBy('job.preScore', 'DESC')
           .take(a.maxAssessPerCycle)
           .getMany();
@@ -303,7 +305,27 @@ export class AutopilotService {
         let applied = 0;
         let attempts = 0;
         const cap = a.dailyApplyCap;
+        // Owner 2026-12-29 (CodeRound AI x15): no repost of a role already applied to, at most N per company in 30 days.
+        const history = await this.applicationHistory();
+        const perCompany = this.settingsService.getRaw().apply?.maxApplicationsPerCompany ?? 2;
         for (const app of await this.readyToApply(a.minScoreToApply, a.requireVerdictApply)) {
+          const repeat = repeatProblem(app.job, history, { maxPerCompany: perCompany, days: 30, skipReposts: this.settingsService.getRaw().apply?.skipReposts === true });
+          if (repeat) {
+            app.status = ApplicationStatus.SKIPPED;
+            app.notes = `[repeat-guard] ${repeat}`;
+            await this.appRepo.save(app);
+            this.log('info', `Skipped ${app.job.title} @ ${app.job.company}: ${repeat}`);
+            continue;
+          }
+          // Owner 2026-12-31 (CoinsLive intern role applied to at 4 years of experience): never below his level.
+          const level = levelProblem(app.job);
+          if (level) {
+            app.status = ApplicationStatus.SKIPPED;
+            app.notes = `[level-guard] ${level}`;
+            await this.appRepo.save(app);
+            this.log('info', `Skipped ${app.job.title} @ ${app.job.company}: ${level}`);
+            continue;
+          }
           if (this.stopRequested) {
             parts.push('stopped by user');
             break;
@@ -321,6 +343,7 @@ export class AutopilotService {
             const r = await this.easyApply.apply(app.id, { autoSubmit: true, allowLowConfidence: a.allowLowConfidenceAnswers });
             if (r.success) {
               applied++;
+              history.push({ company: app.job.company, title: app.job.title, at: new Date() });
               this.log('info', `Applied: ${app.job.company} (${r.steps} steps, confirmed=${r.confirmed})`);
             } else if (r.status === ApplicationStatus.AWAITING_CONFIRMATION) {
               this.log('warn', `Held for your review: ${app.job.company}`);
@@ -368,6 +391,15 @@ export class AutopilotService {
     return this.settingsService.getRaw().apply?.requireResumeVerification !== false;
   }
 
+  /** Every application that went out or is on its way (applied, being filled, waiting for the owner's confirm). */
+  private async applicationHistory(): Promise<PastApplication[]> {
+    const rows = await this.appRepo.find({
+      where: [{ status: ApplicationStatus.APPLIED }, { status: ApplicationStatus.APPLYING }, { status: ApplicationStatus.AWAITING_CONFIRMATION }],
+      relations: ['job'],
+    });
+    return rows.filter((r) => r.job).map((r) => ({ company: r.job.company, title: r.job.title, at: new Date(r.appliedAt || r.updatedAt || r.createdAt) }));
+  }
+
   private async passingGuardRails(minScore: number, requireApply: boolean): Promise<Application[]> {
     const apps = await this.appRepo.find({ where: { status: ApplicationStatus.ASSESSED }, relations: ['job'] });
     return apps
@@ -376,10 +408,11 @@ export class AutopilotService {
       // neither applied nor listed for the resume check until Claude Desktop submits a fresh one.
       .filter((x) => x.job.assessmentStatus === AssessmentStatus.DONE)
       .filter((x) => !(x.resumeCheck && x.resumeCheck.ok === false))
-      .filter((x) => (x.job.assessmentScore ?? 0) >= minScore || (x.job.preScoreReasons || []).some((r) => /^Owner pick/.test(r)))
+      .filter((x) => (x.job.assessmentScore ?? 0) >= minScore || x.job.ownerShared || (x.job.preScoreReasons || []).some((r) => /^Owner pick/.test(r)))
       .filter((x) => !requireApply || x.job.assessmentVerdict === 'apply')
       // Owner rule 2026-11-09: little-applied jobs first (Hirist pages record "<n> applications"), then by score.
-      .sort((p, q) => fewApplicants(q.job) - fewApplicants(p.job) || (q.job.assessmentScore ?? 0) - (p.job.assessmentScore ?? 0));
+      // Jobs the owner shared himself (2026-12-28) go before everything else.
+      .sort((p, q) => Number(!!q.job.ownerShared) - Number(!!p.job.ownerShared) || fewApplicants(q.job) - fewApplicants(p.job) || (q.job.assessmentScore ?? 0) - (p.job.assessmentScore ?? 0));
   }
 
   // ------------------------------------------------------------- watchdog
