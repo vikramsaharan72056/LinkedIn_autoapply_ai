@@ -171,6 +171,24 @@ export class BrowserService implements OnModuleDestroy {
         });
         return this.browser;
       } catch (err: any) {
+        // 2026-12-29: a frozen Hirist tab blocked every attach for a whole day (617 failures). Close frozen tabs, retry once.
+        const closed = await this.closeFrozenTabs(url);
+        if (closed.length) {
+          this.logger.warn(`Closed frozen tab(s) in ${url}: ${closed.join(', ')}; attaching again`);
+          try {
+            this.browser = await chromium.connectOverCDP(url, { timeout: 30000 });
+            this.connectedUrl = url;
+            this.product = product;
+            this.browser.on('disconnected', () => {
+              this.logger.warn(`${this.kindFor(url, product)} disconnected`);
+              this.browser = null;
+              this.connectedUrl = '';
+            });
+            return this.browser;
+          } catch (again: any) {
+            err = again;
+          }
+        }
         // Playwright appends a multi-line, ANSI-coloured call log; keep the first line only.
         errors.push(`${url}: ${String(err.message || err).split('\n')[0].replace(/\x1b\[[0-9;]*m/g, '').trim()}`);
       }
@@ -179,6 +197,38 @@ export class BrowserService implements OnModuleDestroy {
       `No LinkedIn host reachable over DevTools (tried ${candidates.join(', ')}). ` +
         `${this.useApp ? 'Run scripts/start-linkedin-app.ps1 (LinkedIn app).' : 'Run scripts/start-chrome.ps1 (AutoApply Chrome) and log in to LinkedIn there once.'} Errors: ${errors.join(' | ')}`,
     );
+  }
+
+  /** Ping every tab over its own DevTools socket; close the ones that do not answer in 5 s (same rule as external-apply). */
+  private async closeFrozenTabs(cdp: string): Promise<string[]> {
+    const base = cdp.replace(/\/$/, '');
+    const targets: { id: string; type: string; url: string; webSocketDebuggerUrl?: string }[] = await fetch(`${base}/json/list`, { signal: AbortSignal.timeout(5000) })
+      .then((r) => r.json())
+      .catch(() => []);
+    const ping = (ws: string) =>
+      new Promise<boolean>((resolve) => {
+        const sock = new WebSocket(ws);
+        const done = (ok: boolean) => {
+          clearTimeout(timer);
+          try {
+            sock.close();
+          } catch {
+            /* closing anyway */
+          }
+          resolve(ok);
+        };
+        const timer = setTimeout(() => done(false), 5000);
+        sock.onopen = () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: '1+1' } }));
+        sock.onmessage = () => done(true);
+        sock.onerror = () => done(true); // already attached elsewhere or closing: not proof of a freeze
+      });
+    const closed: string[] = [];
+    for (const t of targets.filter((x) => x.type === 'page' && x.webSocketDebuggerUrl)) {
+      if (await ping(t.webSocketDebuggerUrl!)) continue;
+      await fetch(`${base}/json/close/${t.id}`).catch(() => undefined);
+      closed.push(t.url.slice(0, 80));
+    }
+    return closed;
   }
 
   async disconnect(): Promise<void> {
@@ -274,7 +324,9 @@ export class BrowserService implements OnModuleDestroy {
     if (/linkedin\.com\/(login|checkpoint|authwall|uas|signup)/.test(url)) return false;
     // Member-only areas are proof of a session. The Windows app renders a
     // different shell without the website's global nav, so do not rely on it.
-    if (/linkedin\.com\/(feed|jobs|mynetwork|messaging|notifications|in\/)/.test(url)) {
+    // search/ added 2026-12-27: the HR-outreach step leaves the tab on people search, the new LinkedIn shell has
+    // none of the global-nav markers below, and the autopilot skipped every LinkedIn step as "signed out".
+    if (/linkedin\.com\/(feed|jobs|mynetwork|messaging|notifications|search\/|in\/)/.test(url)) {
       const hasSignIn = await page
         .evaluate(() => !!document.querySelector('.sign-in-form, form.login__form, a[data-tracking-control-name*="guest"], .authwall'))
         .catch(() => false);

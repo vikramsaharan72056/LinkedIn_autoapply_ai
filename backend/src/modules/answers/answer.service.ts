@@ -7,8 +7,9 @@ import { AiService } from '../ai/ai.service';
 import { Job } from '../../database/entities/job.entity';
 import { Application, AnswerSource, ScreeningAnswer } from '../../database/entities/application.entity';
 import { bestMatch, pickOption, declineOption, extractSkillFromLabel, normalizeQuestion, isPlaceholderOption } from './answer-matching';
-import { isCurrentCtcQuestion, SKIP_OPTIONAL, isGradeQuestion, isLocationQuestion, isNoticeQuestion, isPayQuestion, isProductionUsersQuestion, availabilityKind, rejectAnswer, rejectForBank } from './answer-guard';
-import { isAbroad } from '../local-judge/remote-abroad';
+import { isCurrentCtcQuestion, SKIP_OPTIONAL, isGradeQuestion, isLocationQuestion, isNoticeQuestion, isPayQuestion, isProductionUsersQuestion, availabilityKind, rejectAnswer, rejectForBank, isHiringCompanyEmploymentQuestion } from './answer-guard';
+import { fitsQuestionKind, isFormatOnlyRejection, isGroundedSource, reshapePrompt, rewriteIsGrounded, templateReshape } from './answer-reshape';
+import { isAbroad, needsVisaForJob, offersVisaSponsorship } from '../local-judge/remote-abroad';
 import { JobLocation, locationForJob, zoneOf } from './job-location';
 
 export type FieldType = 'text' | 'number' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'typeahead' | 'date' | 'file';
@@ -269,6 +270,8 @@ export class AnswerService {
     const options = (field.options || []).filter((o) => !isPlaceholderOption(o));
     // Every candidate passes the guardrails (answer-guard.ts) before it can be typed: what the answer is has to fit
     // what the question asks, whatever the source's confidence.
+    // Owner 2026-12-31: a known fact rejected only for its form is kept here and re-worded by the AI layer below.
+    let formatRejected: ResolvedAnswer | null = null;
     const constrain = (r: ResolvedAnswer | null): ResolvedAnswer | null => {
       const c = r ? this.constrain(field, options, r) : null;
       if (!c || !c.answer) return c;
@@ -277,6 +280,9 @@ export class AnswerService {
       if (why && isGradeQuestion(label) && this.masterStates(c.answer)) why = null;
       if (why) {
         this.logger.warn(`Guardrail rejected ${c.source} answer for "${label.slice(0, 70)}": "${c.answer.slice(0, 40)}" (${why})`);
+        // if (!formatRejected && isFormatOnlyRejection(why) && isGroundedSource(c.source)) formatRejected = c;
+        // Keep the candidate that answers this kind of question (notice: "Immediately available", not a job's dates).
+        if (isFormatOnlyRejection(why) && isGroundedSource(c.source) && fitsQuestionKind(label, c.answer) && (!formatRejected || !fitsQuestionKind(label, formatRejected.answer, true))) formatRejected = c;
         return null;
       }
       return c;
@@ -286,6 +292,28 @@ export class AnswerService {
     // current salary never anchors the offer). Unknown required-ness (undefined) still fills.
     if (field.required === false && isCurrentCtcQuestion(label)) {
       return { answer: '', source: 'profile', confidence: 1, note: SKIP_OPTIONAL };
+    }
+
+    // 2026-12-31 JDE Peet's: a lone "I consent" privacy box matched a longer remembered consent question (answer "16")
+    // and went in unticked, so the step failed "This field is required". A single consent / agree / privacy box is the
+    // profile's (ticked), ahead of remembered and model answers; marketing opt-ins are left to the rules below.
+    if (field.type === 'checkbox' && /\b(consent|agree|acknowledge|declare|certify|privacy)\b/i.test(label) && !/newsletter|marketing|promotional|sign me up|future (job )?opportunit|periodic communications/i.test(label)) {
+      const c = constrain(this.fromProfile(field, options));
+      if (c?.answer) return c;
+    }
+
+    // Owner incident 2026-12-31: "Are you currently employed at JDE Peet's or any of their affiliates?" got Yes from the
+    // profile and the assessment (DAZN 2026-11-10 was submitted that way). Working for the hiring company is No unless
+    // that company is one of the owner's employers in the master work history. Ahead of every source.
+    if (isHiringCompanyEmploymentQuestion(label, ctx.job?.company)) {
+      const own = loadWorkHistory(this.settingsService.getRaw().assessment.masterResumePath)
+        .map((e) => (e.company || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).find((w) => w.length >= 3) || '')
+        .filter(Boolean);
+      const lab = label.toLowerCase().replace(/[^a-z0-9 ]/g, ' ');
+      if (!own.some((w) => new RegExp(`\\b${w}\\b`).test(lab))) {
+        const no = options.length ? pickOption(options, 'No') || options.find((o) => /^no\b/i.test(o.trim())) || '' : field.type === 'textarea' ? 'No. I have never worked for this company or any of its affiliates.' : 'No';
+        if (no) return { answer: no, source: 'profile', confidence: 0.98, note: 'not employed by the hiring company' };
+      }
     }
 
     // Demographic / EEO questions: decline when possible.
@@ -298,7 +326,9 @@ export class AnswerService {
     // Ahead of remembered answers so an old "No" can never win; "where do you live now" questions are left alone.
     const avail = availabilityKind(label);
     // Owner rule 2026-12-07: outside India only work-from-home, so relocating to or working on-site in a foreign place is No.
-    if (avail === 'relocate' && isAbroad(label)) {
+    // Owner rule 2026-12-28: when this job's posting says the employer sponsors the visa, relocating there is Yes.
+    const sponsoredAbroad = isAbroad(`${label} ${ctx.job?.location || ''}`) && offersVisaSponsorship(ctx.job?.jdText);
+    if (avail === 'relocate' && isAbroad(label) && !sponsoredAbroad) {
       const c = constrain({ answer: options.length ? pickOption(options, 'No') || '' : field.type === 'textarea' ? 'No. Outside India I am available for remote work only.' : 'No', source: 'profile', confidence: 0.95 });
       if (c?.answer) return c;
     }
@@ -306,7 +336,9 @@ export class AnswerService {
       const TEXT: Record<string, string> = {
         timezone: 'Yes. I am comfortable working in any time zone, including full US, UK/European or Australian hours, night shifts and rotational shifts.',
         remote: 'Yes. I am open to remote work from anywhere in the world, in any time zone.',
-        relocate: 'Yes. I am available to work anywhere in India and ready to relocate or work on-site in any city.',
+        relocate: sponsoredAbroad
+          ? 'Yes. I am willing to relocate for this role with the visa sponsorship it offers.'
+          : 'Yes. I am available to work anywhere in India and ready to relocate or work on-site in any city.',
       };
       const yes = options.length ? options.find((o) => /^(yes|i am|i can|i'm|absolutely|sure|open|willing|flexible|any|ready)/i.test(o.trim()) && !/\bnot\b|^no\b/i.test(o)) || pickOption(options, 'Yes') : null;
       const short = field.type === 'checkbox' || (field.maxLength ?? 999) < 40 || /^(are|do|would|will|can|could|is|have)\b/i.test(label.trim());
@@ -329,6 +361,11 @@ export class AnswerService {
 
     // Policy questions (visa / work authorisation): the profile is authoritative. A wrong remembered
     // or assessment answer must never override it (23 forms once went out with "needs sponsorship: Yes").
+    if (/sponsor|visa|work (permit|authori[sz]ation)|authori[sz]ed to work|right to work|eligible to work|legally (authori[sz]ed|allowed|eligible)/i.test(label) && needsVisaForJob(ctx.job)) {
+      const v = visaAnswerForSponsoredJob(label, field, options);
+      const c = v ? constrain(v) : null;
+      if (c?.answer) return c;
+    }
     if (/sponsor|visa|work (permit|authori[sz]ation)/i.test(label)) {
       const fromProfile = constrain(this.fromProfile(field, options));
       if (fromProfile) return fromProfile;
@@ -386,6 +423,13 @@ export class AnswerService {
 
       const fromProfile = constrain(this.fromProfile(field, options, loc));
       if (fromProfile) return fromProfile;
+    }
+
+    // Owner 2026-12-31: the fact is known but did not fit the field (PDI Technologies: "Immediately available" in a
+    // notice-period textarea went to the owner's phone). The AI layer re-words the fact for the field; no new facts.
+    if (formatRejected) {
+      const reshaped = await this.reshape(field, options, formatRejected);
+      if (reshaped) return reshaped;
     }
 
     // Owner rule 2026-10-31: new questions go to the local model on this laptop (Ollama); the Anthropic API only when chosen.
@@ -458,6 +502,9 @@ export class AnswerService {
     if (!entries.length) return null;
     const label = (field.label || '').trim();
     const l = label.toLowerCase();
+    // 2026-12-31 JDE Peet's: "notice period at your current employer" got "9 months (Apr 2026 - Present)" from the
+    // work history. Notice / start-date questions are answered by the profile, never by a job's dates.
+    if (isNoticeQuestion(label)) return null;
     const context = (field.context || '').toLowerCase();
     const all = `${context} ${l}`;
     const ok = (answer: string, confidence = 0.95): ResolvedAnswer => ({ answer, source: 'profile', confidence, note: 'From the master resume work history' });
@@ -678,7 +725,9 @@ export class AnswerService {
       const m = pickOption(options, p.gender);
       if (m) return ok(m);
     }
-    if (/currently employed|are you (currently )?working|employment status/.test(l)) return yesNo(true);
+    // 2026-12-31: questions about the hiring company are answered above (No); this stays for the generic status question.
+    // if (/currently employed|are you (currently )?working|employment status/.test(l)) return yesNo(true);
+    if (/currently employed|are you (currently )?working|employment status/.test(l) && !isHiringCompanyEmploymentQuestion(field.label || "")) return yesNo(true);
     if (/previously (worked|applied|employed)|ever (worked|been employed)|former employee|worked (for|at|with) us/.test(l)) return yesNo(false);
     if (/referred|referral|how did you hear/.test(l)) {
       if (options.length) {
@@ -874,6 +923,31 @@ Return JSON: {"answer": "<the exact value to enter>", "confidence": <0-1>, "reas
     return { ...r, answer };
   }
 
+  /** Re-word a known fact so it fits the field (local model, then a fixed wording); checked for grounding and guardrails. */
+  private async reshape(field: FieldSpec, options: string[], fact: ResolvedAnswer): Promise<ResolvedAnswer | null> {
+    const label = field.label || '';
+    const ok = (text: string | null | undefined, how: string): ResolvedAnswer | null => {
+      const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, field.maxLength && field.maxLength > 20 ? field.maxLength : 600);
+      if (!t || !rewriteIsGrounded(fact.answer, t)) return null;
+      if (rejectAnswer({ label, type: field.type, options }, t, fact.source)) return null;
+      this.logger.log(`Reshaped ${fact.source} answer for "${label.slice(0, 70)}" (${how}): "${t.slice(0, 80)}"`);
+      return { answer: t, source: fact.source, confidence: Math.min(fact.confidence, 0.9), note: `Re-worded from "${fact.answer.slice(0, 60)}" (${how})` };
+    };
+    if (this.aiService.isLocal() || (AnswerService.USE_CLAUDE_API_FOR_ANSWERS && this.aiService.isConfigured())) {
+      try {
+        const r = await Promise.race([
+          this.aiService.completeJson<{ answer?: string }>(reshapePrompt(label, field.type, field.maxLength, fact.answer), { maxTokens: 200, temperature: 0.1 }),
+          new Promise<null>((res) => setTimeout(() => res(null), 45000)),
+        ]);
+        const got = ok(r?.answer, 'local model');
+        if (got) return got;
+      } catch (err: any) {
+        this.logger.warn(`Reshape by the model failed for "${label.slice(0, 70)}": ${err.message}`);
+      }
+    }
+    return ok(templateReshape(label, fact.answer), 'fixed wording');
+  }
+
   private defaultAnswer(field: FieldSpec, options: string[]): ResolvedAnswer {
     const p = this.settingsService.getProfile();
     const l = (field.label || '').toLowerCase();
@@ -890,4 +964,25 @@ Return JSON: {"answer": "<the exact value to enter>", "confidence": <0-1>, "reas
     if (field.type === 'checkbox') return { answer: field.required ? 'Yes' : 'No', source: 'default', confidence: 0.3 };
     return { answer: '', source: 'default', confidence: 0, note: 'Left blank: no answer available' };
   }
+}
+
+/**
+ * Owner rule 2026-12-28: an on-site / hybrid job abroad whose posting sponsors the visa. The owner is an Indian citizen,
+ * so for that country he needs sponsorship and is not yet authorised to work there. Truthful answers only.
+ */
+export function visaAnswerForSponsoredJob(label: string, field: { type?: string; maxLength?: number }, options: string[]): ResolvedAnswer | null {
+  const l = label.toLowerCase();
+  const pick = (want: 'Yes' | 'No') => (options.length ? options.find((o) => (want === 'Yes' ? /^\s*yes\b/i : /^\s*no\b/i).test(o)) || null : null);
+  const short = (field.maxLength ?? 999) < 40 || field.type === 'checkbox';
+  let yes: boolean;
+  if (/without (any )?(visa )?sponsorship|no sponsorship (needed|required)/.test(l)) yes = false; // "can you work without sponsorship?"
+  else if (/(require|need|requir)\w*[^?]{0,40}(sponsor|visa|permit)|sponsorship[^?]{0,20}(required|needed)/.test(l)) yes = true;
+  else if (/authori[sz]ed|eligible|legally|right to work|have (a )?(valid )?(work )?(visa|permit)|hold (a )?(valid )?(work )?(visa|permit)/.test(l)) yes = false;
+  else if (/sponsor/.test(l)) yes = true;
+  else return null;
+  const text = yes
+    ? 'Yes. I am an Indian citizen and will need visa sponsorship for this role, which the posting says is offered.'
+    : 'No. I am an Indian citizen and would need the visa sponsorship this role offers to work there.';
+  const answer = options.length ? pick(yes ? 'Yes' : 'No') : short ? (yes ? 'Yes' : 'No') : text;
+  return answer ? { answer, source: 'profile', confidence: 0.95 } : null;
 }

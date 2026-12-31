@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { levelProblem } from '../autopilot/level-guard';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as fs from 'fs';
@@ -312,27 +313,35 @@ Return JSON {"message": "..."}`;
           continue;
         }
         result.judged++;
-        if ((job as any).guardRisk === 'high') {
+        // Owner rule 2026-12-28: a job the owner shared himself is never judged; it skips every gate below.
+        const shared = !!job.ownerShared;
+        if (!shared && (job as any).guardRisk === 'high') {
           await this.drop(job, 'Dropped: the posting guard rated this description high risk', result);
           continue;
         }
-        const abroad = abroadProblem(job);
+        const abroad = shared ? null : abroadProblem(job);
         if (abroad) {
           await this.drop(job, `Dropped: ${abroad}`, result);
           continue;
         }
         const minExp = this.minExperience(job);
-        if (s.maxMinExperience > 0 && minExp !== null && minExp >= s.maxMinExperience) {
+        if (!shared && s.maxMinExperience > 0 && minExp !== null && minExp >= s.maxMinExperience) {
           await this.drop(job, `Dropped: asks ${minExp}+ years of experience`, result);
           continue;
         }
-        const excl = this.rules.excludedHit(job);
+        // Owner 2026-12-31: no internships / trainee / graduate / entry-level roles (4 years of experience).
+        const level = levelProblem(job);
+        if (level) {
+          await this.drop(job, `Dropped: ${level}`, result);
+          continue;
+        }
+        const excl = shared ? null : this.rules.excludedHit(job);
         if (excl) {
           await this.drop(job, `Dropped: excluded stack (${excl.where === 'title' ? 'title names' : 'top skills list'} ${excl.stacks.join(', ')})`, result);
           continue;
         }
         const v = this.rules.judge(job.title, job.jdText);
-        if (!v.inScope) {
+        if (!shared && !v.inScope) {
           await this.drop(job, v.summary.replace(/for Hirist/g, 'for LinkedIn'), result);
           continue;
         }
@@ -351,13 +360,15 @@ Return JSON {"message": "..."}`;
         const why = [`${cov.mustMatched} of ${cov.mustTotal} required tools covered`, ...fit.parts];
         // Hands-off rule: below the apply line the job is dropped, never left waiting for the owner.
         // Jobs the owner picked by hand (preScoreReasons "Owner pick ...") are applied whatever the rule score.
-        const ownerPick = (job.preScoreReasons || []).some((r) => /^Owner pick/.test(r));
+        const ownerPick = shared || (job.preScoreReasons || []).some((r) => /^Owner pick/.test(r));
         if (fit.score < minScore && !ownerPick) {
           await this.drop(job, `Dropped: rule score ${fit.score} below the apply line ${minScore} (${why.join('; ')})`, result, coverage);
           continue;
         }
         const verdict = 'apply';
-        const summary = `Judged on this laptop by the rules (${v.families.join(' + ')}): ${cov.mustMatched} of ${cov.mustTotal} required tools covered${cov.domainMatch.length ? `, same domain (${cov.domainMatch.join(', ')})` : ''}. Resume = the master's own content, re-ordered so the job's required tools and domain lead.`;
+        const summary = shared
+          ? `Shared by you (screenshot): applied without judging. Resume = the master's own content, re-ordered so the job's required tools and domain lead.`
+          : `Judged on this laptop by the rules (${v.families.join(' + ')}): ${cov.mustMatched} of ${cov.mustTotal} required tools covered${cov.domainMatch.length ? `, same domain (${cov.domainMatch.join(', ')})` : ''}. Resume = the master's own content, re-ordered so the job's required tools and domain lead.`;
         const hrMessage = await this.hrMessage(job, resume, skillHits);
         try {
           const { application } = await this.assessment.submitAssessment(
@@ -401,6 +412,54 @@ Return JSON {"message": "..."}`;
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * Owner rule 2026-12-28: one tailored resume for one job the owner shared (feed posts that ask for resumes by email),
+   * built exactly like every other job's (master re-ordered for the post, approved summary variant, PDF check), with
+   * no judging. Returns the application with its resumePath.
+   */
+  async tailorShared(jobId: string): Promise<Application> {
+    const job = await this.jobRepo.findOne({ where: { id: jobId } });
+    if (!job) throw new Error('No such job');
+    const profile = await this.profile();
+    const cov = analyseJob(profile, job.title, job.jdText);
+    const minExp = this.minExperience(job);
+    const fit = fitScore(cov, job.title, minExp, job.jdText);
+    const coverage = this.report(cov, fit);
+    const resume = retarget(profile.resume, `${job.title}\n${job.jdText}`, (t) => relevance(t, cov, profile));
+    const pick = pickVariant(this.variants(), cov);
+    if (pick) {
+      resume.headline = pick.variant.headline;
+      resume.summary = pick.variant.summary;
+    }
+    (coverage as Record<string, any>).summaryVersion = pick ? pick.variant.label : 'Master';
+    const skillHits = cov.matched.map((m) => m.term);
+    const why = [`${cov.mustMatched} of ${cov.mustTotal} required tools covered`, ...fit.parts];
+    const { application } = await this.assessment.submitAssessment(
+      job.id,
+      {
+        // Shared by the owner: never judged, so the score is kept at the apply line or above.
+        score: Math.max(fit.score, this.get().minScoreToApply),
+        verdict: 'apply',
+        summary: 'Shared by you (feed post asking for resumes by email): not judged. Resume = the master\'s own content, re-ordered so the post\'s tools lead.',
+        reasons: why,
+        matchedSkills: skillHits,
+        gaps: [],
+        redFlags: [],
+        coverage,
+        resumeVariant: pick ? `Master (re-ordered), ${pick.variant.label} summary` : 'Master (re-ordered)',
+        resume,
+        hrMessage: '',
+        screeningAnswers: [],
+      },
+      'local-rules',
+    );
+    if (this.get().autoVerifyResume && application.resumePath && application.resumeCheck?.ok !== false) {
+      application.resumeVerifiedAt = new Date();
+      await this.appRepo.save(application);
+    }
+    return application;
   }
 
   /** Re-judge every job still waiting, in batches, until the queue is empty. */

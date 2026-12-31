@@ -1394,17 +1394,39 @@ export class EasyApplyService implements OnModuleInit {
           });
         } else {
           const c = inputs[0];
+          // 2026-12-31 JDE Peet's: "I consent" sat in a <p> beside an empty <label for>, and the error hung off the
+          // fieldset's aria-describedby. The box read as unlabelled and optional, stayed unticked, and step 8 failed
+          // "This field is required" however the owner answered. Fall back to the box's own row text and that error.
+          let cbLabel = labelFor(c);
+          if (!cbLabel || cbLabel.toLowerCase() === 'on') {
+            let anc: HTMLElement | null = c.parentElement;
+            for (let hop = 0; anc && hop < 5; hop++, anc = anc.parentElement) {
+              if (anc.querySelectorAll('input, select, textarea').length > 1) break;
+              const t = clean(anc.textContent);
+              if (t) { cbLabel = t; break; }
+              if (anc.tagName === 'FIELDSET') break;
+            }
+          }
+          let cbError = errorFor(c);
+          const cbFs = c.closest('fieldset');
+          if (!cbError && cbFs) {
+            const ids = (cbFs.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+            cbError = clean(ids.map((i) => document.getElementById(i)?.textContent || '').join(' '));
+          }
           out.push({
             idx: tag(c),
             kind: 'checkbox',
-            label: labelFor(c),
+            // label: labelFor(c),
+            label: cbLabel,
             options: [],
             optionIdx: [],
             value: c.checked ? 'Yes' : 'No',
             checked: c.checked,
-            required: c.required,
+            // required: c.required,
+            required: c.required || /required/i.test(cbError),
             placeholder: '',
-            errorText: errorFor(c),
+            // errorText: errorFor(c),
+            errorText: cbError,
             prefilled: c.checked,
           });
         }

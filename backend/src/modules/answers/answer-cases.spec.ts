@@ -165,3 +165,17 @@ describe('current CTC only when required (owner rule 2026-11-25)', () => {
     expect(isPayQuestion('Expected gross fixed')).toBe(true);
   });
 });
+
+describe('answers seen 2026-12-31 (JDE Peet\'s)', () => {
+  it('says No to working for the hiring company, even over a remembered Yes', async () => {
+    (svc as any).loadBank = () => [{ key: 'k', question: 'Are you currently working for an existing DAZN entity?', answer: 'Yes', source: 'profile', updatedAt: '', uses: 1 }];
+    const r = await svc.resolve({ label: 'Are you currently working for an existing DAZN entity?', type: 'radio', options: ['Yes', 'No'], required: true } as any, { job: { company: 'DAZN', location: 'Hyderabad' } as any, application: { screeningQA: [] } as any });
+    expect(r.answer).toBe('No');
+    (svc as any).loadBank = () => [];
+  });
+  it('ticks a lone consent box even when a longer remembered consent question says otherwise', async () => {
+    (svc as any).loadBank = () => [{ key: 'k', question: 'I declare that I am no less than 16 years old and that I consent to the processing of my personal data', answer: '16', source: 'local-model', updatedAt: '', uses: 1 }];
+    expect(await ask({ label: 'I consent', type: 'checkbox' })).toBe('Yes');
+    (svc as any).loadBank = () => [];
+  });
+});

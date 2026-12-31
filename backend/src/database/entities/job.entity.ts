@@ -145,6 +145,13 @@ export class Job {
   @Column({ type: 'int', default: 0 })
   assessPriority: number;
 
+  /**
+   * Owner rule 2026-12-28: the owner shared this job himself (screenshot to his own WhatsApp). Applied with NO judging:
+   * no score, scope, experience, stack, abroad, pay or posting-guard checks. Only closed / already applied stop it.
+   */
+  @Column({ type: 'boolean', default: false })
+  ownerShared: boolean;
+
   /** Full structured assessment returned by Claude (Desktop or API). */
   @Column({ type: 'jsonb', nullable: true })
   assessment: Record<string, any>;

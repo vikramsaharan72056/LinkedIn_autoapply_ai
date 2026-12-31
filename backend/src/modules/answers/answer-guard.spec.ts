@@ -63,6 +63,13 @@ describe('grade questions (2026-11-13)', () => {
   it('spots CGPA and percentage questions', () => {
     expect(isGradeQuestion('How much is your CGPA or percentage in the graduation ?')).toBe(true);
     expect(isGradeQuestion('What was your 12th percentage?')).toBe(true);
+    // 2026-12-31 setlmint.com: invented "85" for the CET percentile; entrance exams are the owner's to answer.
+    expect(isGradeQuestion('Please share your CET Percentile')).toBe(true);
+    expect(isGradeQuestion('Please share your JEE Mains/Advanced score')).toBe(true);
+    expect(isGradeQuestion('State your rank in Advanced JEE ?')).toBe(true);
+    expect(rejectAnswer({ label: 'Please share your CET Percentile' }, '85', 'local-model')).toMatch(/academic grade/);
+    expect(rejectAnswer({ label: 'Please share your JEE Mains/Advanced score' }, 'Not applicable: I have not taken JEE Main or JEE Advanced', 'user')).toBeNull();
+    expect(isGradeQuestion('How many years of experience do you have with Node.js?')).toBe(false);
     expect(isGradeQuestion('GPA')).toBe(true);
     expect(isGradeQuestion('What percentage of your time was spent on backend?')).toBe(false);
     expect(isGradeQuestion('How many years of experience do you have with React?')).toBe(false);
@@ -89,5 +96,19 @@ describe('notice wording seen 2026-11-13', () => {
   it('spots "How soon you can join ?"', () => {
     expect(isNoticeQuestion('How soon you can join ?')).toBe(true);
     expect(isNoticeQuestion('How soon can you join?')).toBe(true);
+  });
+});
+
+describe('short factual answers in a textarea (2026-12-31 PDI Technologies notice period)', () => {
+  const { rejectAnswer, isLongForm } = require('./answer-guard');
+  it('accepts "Immediately available" for a notice-period textarea', () => {
+    expect(isLongForm({ label: 'What is your notice period?', type: 'textarea' })).toBe(false);
+    expect(rejectAnswer({ label: 'What is your notice period?', type: 'textarea' }, 'Immediately available', 'profile')).toBeNull();
+    expect(rejectAnswer({ label: 'When can you join?', type: 'textarea' }, 'Immediately', 'profile')).toBeNull();
+    expect(rejectAnswer({ label: 'What is your expected CTC?', type: 'textarea' }, '20 LPA', 'profile')).toBeNull();
+    expect(rejectAnswer({ label: 'Current location', type: 'textarea' }, 'Gurugram', 'profile')).toBeNull();
+  });
+  it('still wants sentences for real long-form questions', () => {
+    expect(isLongForm({ label: 'Describe a project you are proud of', type: 'textarea' })).toBe(true);
   });
 });

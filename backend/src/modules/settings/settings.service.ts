@@ -113,6 +113,10 @@ export interface AppSettings {
     autoSubmit: boolean;
     /** No submission (manual or Autopilot) until the owner has verified the tailored resume on the board or the phone. */
     requireResumeVerification: boolean;
+    /** At most this many applications to one company in 30 days; a role already applied to is never applied to again (2026-12-29, default 2). */
+    maxApplicationsPerCompany?: number;
+    /** Skip a role already applied to when it is posted again (off: the owner applies to reposts, 2026-12-29). */
+    skipReposts?: boolean;
     uncheckFollowCompany: boolean;
     maxWizardSteps: number;
     confirmationTimeoutSec: number;
@@ -155,6 +159,14 @@ export interface AppSettings {
     /** LinkedIn job search URLs scanned in every session. */
     searchUrls: string[];
     maxJobsPerSearch: number;
+    /** Minutes a session spends scanning searches before applying (default 15); searches rotate across sessions. */
+    searchMinutes?: number;
+    /** Fixed daily start times, local "HH:MM" (owner 2026-12-29: 08:30 and 16:30). When set, they replace everyHours. */
+    startTimes?: string[];
+    /** Owner 2026-12-29: no time window; a session ends only when nothing is left to apply or assess (or no progress for 30 min). */
+    untilDone?: boolean;
+    /** Safety ceiling for an untilDone session, in hours (default 6). */
+    maxHours?: number;
   };
   /** Owner alerts: spoken (Windows text-to-speech) + Windows toast + board banner, or the phone's alarm. */
   alerts: {
@@ -188,7 +200,7 @@ export interface AppSettings {
     autoPublish?: boolean;
   };
   /** HR outreach. autoSend (owner rule 2026-11-10): messages to accepted contacts go out without the Send click. */
-  outreach?: { autoSend?: boolean };
+  outreach?: { autoSend?: boolean; autoSendPostEmails?: boolean };
   emailAlerts: {
     /** Poll the mailbox for LinkedIn job-alert emails. Credentials live in .env (EMAIL_*). */
     enabled: boolean;
