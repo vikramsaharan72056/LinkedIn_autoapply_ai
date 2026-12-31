@@ -4,7 +4,7 @@ import { SettingsService } from '../settings/settings.service';
 import { EventsGateway } from '../../gateways/events.gateway';
 import { PushService } from '../push/push.service';
 
-export type AlertKind = 'session_start' | 'session_end' | 'question' | 'desktop_needed' | 'post_ready' | 'employer_reply' | 'linkedin_login' | 'info' | 'test';
+export type AlertKind = 'session_start' | 'session_end' | 'question' | 'desktop_needed' | 'post_ready' | 'employer_reply' | 'linkedin_login' | 'info' | 'test' | 'briefing';
 
 export interface ActiveAlert {
   id: string;
